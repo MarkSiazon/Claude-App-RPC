@@ -1,0 +1,30 @@
+# Created for claude-rpc — regenerate via: node scripts/generate-manifests.mjs
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: rar-file.claude-rpc
+PackageVersion: 1.4.2
+PackageLocale: en-US
+Publisher: Archer Simmons
+PublisherUrl: https://claude-rpc.com
+PublisherSupportUrl: https://github.com/rar-file/claude-rpc/issues
+Author: Archer Simmons
+PackageName: claude-rpc
+PackageUrl: https://github.com/rar-file/claude-rpc
+License: MIT
+LicenseUrl: https://github.com/rar-file/claude-rpc/blob/main/LICENSE
+ShortDescription: Discord Rich Presence for Claude Code — live model, project, tokens, and lifetime stats.
+Description: >-
+  A zero-dependency daemon that reads Claude Code lifecycle hooks and displays
+  live model, project, token usage, and lifetime coding stats on Discord Rich
+  Presence. Run 'claude-rpc setup' after installing.
+Moniker: claude-rpc
+Tags:
+  - claude
+  - claude-code
+  - discord
+  - discord-rpc
+  - rich-presence
+  - cli
+ReleaseNotesUrl: https://github.com/rar-file/claude-rpc/releases/tag/v1.4.2
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

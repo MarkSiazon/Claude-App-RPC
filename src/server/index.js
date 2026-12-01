@@ -108,14 +108,18 @@ function dispatch(req, res) {
 }
 
 const server = createServer((req, res) => {
-  try {
-    dispatch(req, res);
-  } catch {
+  const onErr = () => {
     // A malformed aggregate or any thrown handler must not take down the whole
     // in-process dashboard (it runs inside `claude-rpc serve`). Respond 500 if
     // the socket is still writable, else just close it.
     if (!res.headersSent) res.writeHead(500, JSON_HEADERS).end(JSON.stringify({ error: 'internal error' }));
     else try { res.end(); } catch { /* socket already torn down */ }
+  };
+  try {
+    const ret = dispatch(req, res);
+    if (ret && typeof ret.catch === 'function') ret.catch(onErr);
+  } catch {
+    onErr();
   }
 });
 

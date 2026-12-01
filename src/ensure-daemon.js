@@ -93,6 +93,15 @@ export function ensureDaemonRunning({ autostart = true, now = Date.now(), cooldo
   return spawnDaemonDetached();
 }
 
+// Synchronous sleep helper for brief Windows PID-claim contention retries.
+function sleepSync(ms) {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    /* SharedArrayBuffer unavailable — retry immediately */
+  }
+}
+
 // Atomic single-instance claim, called once by the daemon at startup. Returns
 // the pid of an already-running daemon (caller should exit), or null when WE
 // now own the pid file. The exclusive-create ('wx') makes the pid file itself
@@ -100,8 +109,13 @@ export function ensureDaemonRunning({ autostart = true, now = Date.now(), cooldo
 // losers read the winner's live pid and step aside. A stale file (dead owner,
 // empty, or our own recycled pid) is reclaimed and the create retried — so a
 // crashed daemon never blocks its successor.
-export function claimSingleInstance({ pidPath = PID_PATH, pid = process.pid, alive = isAlive } = {}) {
-  for (let attempt = 0; attempt < 4; attempt++) {
+export function claimSingleInstance({
+  pidPath = PID_PATH,
+  pid = process.pid,
+  alive = isAlive,
+  sleep = sleepSync,
+} = {}) {
+  for (let attempt = 0; attempt < 6; attempt++) {
     let fd;
     try {
       fd = openSync(pidPath, 'wx'); // atomic: throws EEXIST if the file already exists
@@ -113,15 +127,49 @@ export function claimSingleInstance({ pidPath = PID_PATH, pid = process.pid, ali
         return null;
       }
       let owner = 0;
-      try { owner = Number(readFileSync(pidPath, 'utf8')) || 0; } catch { /* mid-write — reclaim */ }
+      try { owner = Number(readFileSync(pidPath, 'utf8').trim()) || 0; } catch { /* mid-write — check below */ }
+      if (!owner) {
+        // On Windows, openSync('wx') and writeFileSync are two syscalls; a racer
+        // can observe a 0-byte pid file for a few ms before the winner writes its
+        // PID. Wait briefly when the file is brand-new and re-read before unlinking.
+        try {
+          const st = statSync(pidPath);
+          if (st.size === 0 && Date.now() - st.mtimeMs < 300) {
+            sleep(25);
+            try { owner = Number(readFileSync(pidPath, 'utf8').trim()) || 0; } catch { /* still empty */ }
+          }
+        } catch { /* vanished between open and stat */ }
+      }
       if (owner && owner !== pid && alive(owner)) return owner; // a live daemon already owns it
-      try { unlinkSync(pidPath); } catch { /* a racer reclaimed it first */ }
+      try {
+        unlinkSync(pidPath);
+      } catch (ue) {
+        // Transient Windows EPERM/EBUSY while another process or AV reads pidPath.
+        if (ue && (ue.code === 'EPERM' || ue.code === 'EBUSY' || ue.code === 'EACCES')) sleep(15);
+      }
       continue; // retry the exclusive create
     }
     try { writeFileSync(fd, String(pid)); } finally { try { closeSync(fd); } catch { /* already closed */ } }
     return null; // we created the file → we are THE daemon
   }
-  // Repeatedly lost the reclaim race (extreme contention) — proceed best-effort.
+  // Repeatedly lost the reclaim race (extreme contention) — check one last time
+  // for a live owner before taking over so we don't clobber a winner on Windows.
+  const finalOwner = readPid(pidPath);
+  if (finalOwner && finalOwner !== pid && alive(finalOwner)) return finalOwner;
   try { writeFileSync(pidPath, String(pid)); } catch { /* unwritable */ }
   return null;
+}
+
+// Safely remove our PID file on shutdown — only if it still belongs to us.
+// Prevents a slow-exiting daemon from deleting a newer daemon's PID file.
+export function releasePidFile({ pidPath = PID_PATH, pid = process.pid } = {}) {
+  try {
+    if (!existsSync(pidPath)) return false;
+    const owner = readPid(pidPath);
+    if (owner && owner !== pid) return false;
+    unlinkSync(pidPath);
+    return true;
+  } catch {
+    return false;
+  }
 }

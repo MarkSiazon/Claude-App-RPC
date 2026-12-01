@@ -214,7 +214,10 @@
   <section>
     <div class="section-head">
       <h2>Discord presence</h2>
-      <div class="right"><span id="frames-live">—</span> live · <span id="frames-total">—</span> total</div>
+      <div class="right">
+        <span><span id="frames-live">—</span> live · <span id="frames-total">—</span> total</span>
+        <button class="fe-toggle-btn" id="fe-toggle" type="button">Edit frames</button>
+      </div>
     </div>
     <div class="discord">
       <div class="discord-h"><span class="t">Now showing</span><span class="s" id="frame-no">—</span></div>
@@ -224,6 +227,78 @@
         <div class="state" id="frame-state-2">—</div>
       </div>
       <ul class="rotation-list" id="rotation-list"></ul>
+
+      <!-- ── Frame Editor with Live Preview ────────────── -->
+      <div class="fe-panel" id="frame-editor" hidden>
+        <div class="fe-head">
+          <div class="fe-title">Frame Editor <span class="fe-sub">rotation frames · live template preview</span></div>
+          <div class="fe-mode" id="fe-mode">
+            <button type="button" data-mode="live" class="active">Live state</button>
+            <button type="button" data-mode="sample">Sample data</button>
+          </div>
+        </div>
+
+        <div class="fe-preview-card" id="fe-preview-card">
+          <div class="fe-preview-top">
+            <span class="fe-preview-app">Playing Claude Code</span>
+            <span class="fe-badge" id="fe-prev-badge">LIVE</span>
+          </div>
+          <div class="fe-preview-details" id="fe-prev-details">—</div>
+          <div class="fe-preview-state" id="fe-prev-state">—</div>
+          <div class="fe-preview-meta">
+            <span id="fe-prev-counts">details 0/128 · state 0/128</span>
+            <span id="fe-prev-req"></span>
+          </div>
+        </div>
+
+        <div class="fe-grid">
+          <div class="fe-list-col">
+            <div class="fe-col-head">
+              <span>Rotation frames</span>
+              <button type="button" class="fe-btn-sm" id="fe-add">+ Add frame</button>
+            </div>
+            <ul class="fe-list" id="fe-list"></ul>
+          </div>
+
+          <div class="fe-form-col">
+            <div class="fe-col-head">
+              <span id="fe-edit-heading">Frame #1</span>
+              <label class="fe-enabled-toggle">
+                <input type="checkbox" id="fe-enabled" checked />
+                <span>Enabled</span>
+              </label>
+            </div>
+            <label class="fe-field">
+              <span>Details <small>line 1 · max 128 rendered</small></span>
+              <input type="text" id="fe-details" maxlength="256" placeholder="e.g. Working in {project}" />
+            </label>
+            <label class="fe-field">
+              <span>State <small>line 2 · max 128 rendered</small></span>
+              <input type="text" id="fe-state" maxlength="256" placeholder="e.g. {modelPretty} · {todayHours} today" />
+            </label>
+            <label class="fe-field">
+              <span>Requires <small>optional comma-separated vars — skip frame when empty/zero</small></span>
+              <input type="text" id="fe-requires" placeholder="e.g. weekActiveMs, topLanguage" />
+            </label>
+
+            <div class="fe-vars">
+              <div class="fe-vars-head">
+                <span>Insert template variable</span>
+                <input type="search" id="fe-var-search" placeholder="Filter 200+ vars…" />
+              </div>
+              <div class="fe-var-chips" id="fe-var-chips"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="fe-footer">
+          <div class="fe-footer-left">
+            <button type="button" class="fe-btn" id="fe-reset">Reset defaults</button>
+            <span class="fe-status" id="fe-status" role="status" aria-live="polite"></span>
+          </div>
+          <button type="button" class="fe-btn fe-btn-primary" id="fe-save">Save to config.json</button>
+        </div>
+      </div>
     </div>
   </section>
 

@@ -12,15 +12,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-function bootServer(port) {
+function bootServer(port, extraEnv = {}) {
   const child = spawn(process.execPath, [join(ROOT, 'src', 'server', 'index.js')], {
-    env: { ...process.env, CLAUDE_RPC_PORT: String(port), CLAUDE_RPC_NO_OPEN: '1' },
+    env: { ...process.env, CLAUDE_RPC_PORT: String(port), CLAUDE_RPC_NO_OPEN: '1', ...extraEnv },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   return new Promise((resolve, reject) => {
@@ -198,4 +200,147 @@ test('aggregateToCsv handles empty / missing byDay', async () => {
   const { aggregateToCsv, CSV_COLUMNS } = await import('../src/server/api.js');
   assert.equal(aggregateToCsv({}).trim(), CSV_COLUMNS.join(','), 'header only when empty');
   assert.equal(aggregateToCsv(null).trim(), CSV_COLUMNS.join(','), 'null-safe');
+});
+
+test('validateFrames enforces schema, length, requires identifiers, and enabled toggle', async () => {
+  const { validateFrames } = await import('../src/server/api.js');
+  assert.equal(validateFrames(null).ok, false);
+  assert.equal(validateFrames([]).ok, false);
+  assert.equal(validateFrames([{ details: '', state: '' }]).ok, false);
+  assert.equal(validateFrames([{ details: 'ok', state: '', requires: ['bad var!'] }]).ok, false);
+
+  const ok = validateFrames([
+    { details: ' Working in {project} ', state: '{modelPretty}', requires: 'project, modelPretty' },
+    { details: 'Disabled frame', state: '', enabled: false },
+  ]);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.frames.length, 2);
+  assert.equal(ok.frames[0].details, 'Working in {project}');
+  assert.deepEqual(ok.frames[0].requires, ['project', 'modelPretty']);
+  assert.equal('enabled' in ok.frames[0], false);
+  assert.equal(ok.frames[1].enabled, false);
+});
+
+test('previewFrames renders realistic sample vars and honors enabled:false', async () => {
+  const { previewFrames } = await import('../src/server/api.js');
+  const res = previewFrames(
+    [
+      { details: 'Working in {project}', state: '{modelPretty} · {streak}d streak', requires: ['project'] },
+      { details: 'Off frame', state: '{project}', enabled: false },
+    ],
+    { mode: 'sample' },
+  );
+  assert.equal(res.ok, true);
+  assert.equal(res.mode, 'sample');
+  assert.equal(res.frames[0].passes, true);
+  assert.match(res.frames[0].details, /Working in claude-rpc/i);
+  assert.match(res.frames[0].state, /14d streak/);
+  assert.equal(res.frames[1].passes, false);
+  assert.equal(res.frames[1].enabled, false);
+});
+
+test('saveFramesConfig persists rotation atomically without clobbering sibling config keys', async (t) => {
+  const { saveFramesConfig } = await import('../src/server/api.js');
+  const dir = mkdtempSync(join(tmpdir(), 'crpc-frames-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfgPath = join(dir, 'config.json');
+  writeFileSync(cfgPath, JSON.stringify({ clientId: 'custom-id', presence: { githubButton: false } }, null, 2));
+
+  const saved = saveFramesConfig(
+    [{ details: 'Building {project}', state: '{todayHours} today', requires: ['project'] }],
+    { configPath: cfgPath },
+  );
+  assert.equal(saved.ok, true);
+  const onDisk = JSON.parse(readFileSync(cfgPath, 'utf8'));
+  assert.equal(onDisk.clientId, 'custom-id', 'sibling top-level keys preserved');
+  assert.equal(onDisk.presence.githubButton, false, 'sibling presence keys preserved');
+  assert.equal(onDisk.presence.rotation.length, 1);
+  assert.equal(onDisk.presence.rotation[0].details, 'Building {project}');
+});
+
+test('server: /api/frames GET, /api/frames/preview POST, and /api/frames POST work end-to-end', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'crpc-srv-frames-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfgPath = join(dir, 'config.json');
+  writeFileSync(cfgPath, JSON.stringify({ clientId: 'test-client' }, null, 2));
+
+  const PORT = 47800 + Math.floor(Math.random() * 150);
+  const child = await bootServer(PORT, { CLAUDE_RPC_CONFIG_PATH: cfgPath });
+  t.after(() => child.kill());
+  await delay(150);
+
+  // GET /api/frames
+  const getRes = await fetchJson(PORT, '/api/frames');
+  assert.equal(getRes.status, 200);
+  const payload = JSON.parse(getRes.body);
+  assert.ok(Array.isArray(payload.frames));
+  assert.ok(Array.isArray(payload.varKeys) && payload.varKeys.length > 50);
+  assert.ok(payload.sampleVars && payload.sampleVars.project);
+
+  // POST /api/frames/preview
+  const prevRes = await fetch(`http://127.0.0.1:${PORT}/api/frames/preview`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      mode: 'sample',
+      frames: [{ details: 'Hello {project}', state: '{modelPretty}' }],
+    }),
+  });
+  assert.equal(prevRes.status, 200);
+  const prevData = await prevRes.json();
+  assert.equal(prevData.ok, true);
+  assert.match(prevData.frames[0].details, /Hello claude-rpc/i);
+
+  // POST /api/frames (invalid payload → 400)
+  const badRes = await fetch(`http://127.0.0.1:${PORT}/api/frames`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ frames: [] }),
+  });
+  assert.equal(badRes.status, 400);
+
+  // CSRF defense: non-loopback Origin → 403 (both /api/frames and /api/frames/preview)
+  const csrfOrigin = await fetch(`http://127.0.0.1:${PORT}/api/frames`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'https://evil.example' },
+    body: JSON.stringify({ frames: [{ details: 'Pwned', state: '' }] }),
+  });
+  assert.equal(csrfOrigin.status, 403);
+  const csrfPreviewOrigin = await fetch(`http://127.0.0.1:${PORT}/api/frames/preview`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'https://evil.example' },
+    body: JSON.stringify({ frames: [{ details: 'Pwned', state: '' }] }),
+  });
+  assert.equal(csrfPreviewOrigin.status, 403);
+
+  // CSRF defense: CORS-safelisted text/plain Content-Type → 415
+  const csrfTextPlain = await fetch(`http://127.0.0.1:${PORT}/api/frames`, {
+    method: 'POST',
+    headers: { 'content-type': 'text/plain' },
+    body: JSON.stringify({ frames: [{ details: 'Pwned', state: '' }] }),
+  });
+  assert.equal(csrfTextPlain.status, 415);
+  const csrfPreviewTextPlain = await fetch(`http://127.0.0.1:${PORT}/api/frames/preview`, {
+    method: 'POST',
+    headers: { 'content-type': 'text/plain' },
+    body: JSON.stringify({ frames: [{ details: 'Pwned', state: '' }] }),
+  });
+  assert.equal(csrfPreviewTextPlain.status, 415);
+
+  // Verify rejected CSRF requests did NOT touch config.json
+  const untouched = JSON.parse(readFileSync(cfgPath, 'utf8'));
+  assert.equal('presence' in untouched, false, 'rejected CSRF requests must not write config.json');
+
+  // POST /api/frames (valid loopback Origin + application/json → 200 and persisted to isolated cfgPath)
+  const saveRes = await fetch(`http://127.0.0.1:${PORT}/api/frames`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json; charset=utf-8', origin: `http://127.0.0.1:${PORT}` },
+    body: JSON.stringify({
+      frames: [{ details: 'Saved {project}', state: '{streak}d', requires: ['project'] }],
+    }),
+  });
+  assert.equal(saveRes.status, 200);
+  const onDisk = JSON.parse(readFileSync(cfgPath, 'utf8'));
+  assert.equal(onDisk.clientId, 'test-client');
+  assert.equal(onDisk.presence.rotation[0].details, 'Saved {project}');
 });

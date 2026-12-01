@@ -667,6 +667,339 @@
   }
   setupChartTooltips();
 
+  // ── Frame Editor with Live Preview ──────────────────────────────────────
+  const POPULAR_VARS = [
+    'project', 'modelPretty', 'currentFile', 'currentTool', 'statusVerbose',
+    'todayHours', 'weekHours', 'allHours', 'streak', 'todayTokensFmt',
+    'weekTokensFmt', 'allTokensFmt', 'linesAddedFmt', 'linesNetFmt',
+    'topLanguage', 'estimatedCostFmt', 'usageWeeklyPct', 'usageSessionPct',
+    'topFile', 'sessions', 'prompts', 'toolCalls', 'cacheHitPct',
+  ];
+
+  function setupFrameEditor() {
+    const toggleBtn = $('fe-toggle');
+    const panel = $('frame-editor');
+    if (!toggleBtn || !panel) return;
+
+    let frames = [];
+    let defaultFrames = [];
+    let liveVars = {};
+    let sampleVars = {};
+    let varKeys = [];
+    let selectedIdx = 0;
+    let previewMode = 'live';
+    let lastFocusedInput = $('fe-details');
+    let loaded = false;
+
+    const currentVars = () => (previewMode === 'sample' ? sampleVars : liveVars);
+
+    // Client-side mirror of fillTemplate + framePasses for instant keystroke preview.
+    const renderTpl = (tpl, vars) => String(tpl || '').replace(/\{([A-Za-z0-9_]+)\}/g, (_, k) => {
+      const v = vars[k];
+      return v === undefined || v === null ? '' : String(v);
+    });
+    const evalPasses = (f, vars) => {
+      if (!f || f.enabled === false) return false;
+      const req = Array.isArray(f.requires) ? f.requires : [];
+      for (const k of req) {
+        const v = vars[k];
+        if (v === undefined || v === null || v === 0 || v === '' || v === '—' || v === '0') return false;
+      }
+      return true;
+    };
+
+    const setStatus = (msg, isErr = false) => {
+      const el = $('fe-status');
+      el.textContent = msg || '';
+      el.className = 'fe-status' + (isErr ? ' err' : '');
+    };
+
+    const renderPreview = () => {
+      const f = frames[selectedIdx];
+      const vars = currentVars();
+      if (!f) {
+        $('fe-prev-details').textContent = '—';
+        $('fe-prev-state').textContent = '—';
+        $('fe-prev-counts').textContent = 'details 0/128 · state 0/128';
+        $('fe-prev-req').textContent = '';
+        return;
+      }
+      const d = renderTpl(f.details, vars).slice(0, 128);
+      const s = renderTpl(f.state, vars).slice(0, 128);
+      const passes = evalPasses(f, vars);
+      $('fe-prev-details').textContent = d || '(empty details)';
+      $('fe-prev-state').textContent = s || '(empty state)';
+      $('fe-prev-counts').textContent = `details ${d.length}/128 · state ${s.length}/128`;
+      $('fe-prev-req').textContent = f.requires?.length ? `requires: ${f.requires.join(', ')}` : 'no requires';
+      const badge = $('fe-prev-badge');
+      if (f.enabled === false) {
+        badge.textContent = 'DISABLED';
+        badge.className = 'fe-badge off';
+      } else if (passes) {
+        badge.textContent = 'LIVE';
+        badge.className = 'fe-badge pass';
+      } else {
+        badge.textContent = 'SKIPPED (MISSING REQ)';
+        badge.className = 'fe-badge skip';
+      }
+    };
+
+    const renderForm = () => {
+      const f = frames[selectedIdx];
+      if (!f) return;
+      $('fe-edit-heading').textContent = `Frame #${selectedIdx + 1} of ${frames.length}`;
+      $('fe-enabled').checked = f.enabled !== false;
+      $('fe-details').value = f.details || '';
+      $('fe-state').value = f.state || '';
+      $('fe-requires').value = Array.isArray(f.requires) ? f.requires.join(', ') : '';
+      renderPreview();
+    };
+
+    const renderList = () => {
+      const ul = $('fe-list');
+      ul.innerHTML = '';
+      const vars = currentVars();
+      frames.forEach((f, i) => {
+        const li = document.createElement('li');
+        li.className = 'fe-item' + (i === selectedIdx ? ' selected' : '') + (f.enabled === false ? ' disabled' : '');
+
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = f.enabled !== false;
+        cb.title = 'Toggle frame';
+        cb.addEventListener('click', (e) => e.stopPropagation());
+        cb.addEventListener('change', () => {
+          f.enabled = cb.checked;
+          if (i === selectedIdx) $('fe-enabled').checked = cb.checked;
+          renderList();
+          renderPreview();
+        });
+
+        const text = document.createElement('div');
+        text.className = 'fe-item-text';
+        const dLine = document.createElement('div');
+        dLine.className = 'fe-item-d';
+        dLine.textContent = `#${i + 1} ${renderTpl(f.details, vars) || f.details || '(empty)'}`;
+        const sLine = document.createElement('div');
+        sLine.className = 'fe-item-s';
+        sLine.textContent = renderTpl(f.state, vars) || f.state || '—';
+        text.appendChild(dLine);
+        text.appendChild(sLine);
+
+        const btns = document.createElement('div');
+        btns.className = 'fe-item-btns';
+
+        const up = document.createElement('button');
+        up.type = 'button';
+        up.className = 'fe-icon-btn';
+        up.textContent = '↑';
+        up.title = 'Move up';
+        up.disabled = i === 0;
+        up.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (i === 0) return;
+          [frames[i - 1], frames[i]] = [frames[i], frames[i - 1]];
+          if (selectedIdx === i) selectedIdx = i - 1;
+          else if (selectedIdx === i - 1) selectedIdx = i;
+          renderList();
+          renderForm();
+        });
+
+        const dn = document.createElement('button');
+        dn.type = 'button';
+        dn.className = 'fe-icon-btn';
+        dn.textContent = '↓';
+        dn.title = 'Move down';
+        dn.disabled = i === frames.length - 1;
+        dn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (i >= frames.length - 1) return;
+          [frames[i + 1], frames[i]] = [frames[i], frames[i + 1]];
+          if (selectedIdx === i) selectedIdx = i + 1;
+          else if (selectedIdx === i + 1) selectedIdx = i;
+          renderList();
+          renderForm();
+        });
+
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'fe-icon-btn del';
+        del.textContent = '×';
+        del.title = 'Delete frame';
+        del.disabled = frames.length <= 1;
+        del.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (frames.length <= 1) return;
+          frames.splice(i, 1);
+          if (selectedIdx >= frames.length) selectedIdx = frames.length - 1;
+          renderList();
+          renderForm();
+        });
+
+        btns.append(up, dn, del);
+        li.append(cb, text, btns);
+        li.addEventListener('click', () => {
+          selectedIdx = i;
+          renderList();
+          renderForm();
+        });
+        ul.appendChild(li);
+      });
+    };
+
+    const renderVarChips = () => {
+      const q = ($('fe-var-search').value || '').trim().toLowerCase();
+      const box = $('fe-var-chips');
+      box.innerHTML = '';
+      const pool = q
+        ? varKeys.filter((k) => k.toLowerCase().includes(q)).slice(0, 60)
+        : POPULAR_VARS.filter((k) => varKeys.includes(k));
+      const vars = currentVars();
+      for (const k of pool) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'fe-chip';
+        btn.textContent = `{${k}}`;
+        const val = vars[k];
+        btn.title = val !== undefined && val !== '' ? `${k} = ${val}` : `${k} (empty)`;
+        btn.addEventListener('click', () => {
+          const input = lastFocusedInput || $('fe-details');
+          const token = `{${k}}`;
+          const start = input.selectionStart ?? input.value.length;
+          const end = input.selectionEnd ?? input.value.length;
+          input.value = input.value.slice(0, start) + token + input.value.slice(end);
+          input.focus();
+          const pos = start + token.length;
+          try { input.setSelectionRange(pos, pos); } catch { /* ignore */ }
+          input.dispatchEvent(new Event('input'));
+        });
+        box.appendChild(btn);
+      }
+      if (!pool.length) {
+        const empty = document.createElement('span');
+        empty.style.cssText = 'font-family:var(--font-mono);font-size:11px;color:var(--ink-mute);';
+        empty.textContent = 'No matching variables';
+        box.appendChild(empty);
+      }
+    };
+
+    const loadEditorData = async () => {
+      setStatus('Loading frames…');
+      try {
+        const r = await fetch('/api/frames', { cache: 'no-store' });
+        const d = await r.json();
+        frames = (d.frames && d.frames.length ? d.frames : d.defaultFrames || []).map((f) => ({
+          details: f.details || '',
+          state: f.state || '',
+          requires: Array.isArray(f.requires) ? f.requires.slice() : [],
+          enabled: f.enabled !== false,
+        }));
+        defaultFrames = (d.defaultFrames || []).map((f) => ({
+          details: f.details || '',
+          state: f.state || '',
+          requires: Array.isArray(f.requires) ? f.requires.slice() : [],
+          enabled: f.enabled !== false,
+        }));
+        liveVars = d.liveVars || {};
+        sampleVars = d.sampleVars || {};
+        varKeys = d.varKeys || [];
+        selectedIdx = 0;
+        loaded = true;
+        setStatus('');
+        renderList();
+        renderForm();
+        renderVarChips();
+      } catch (e) {
+        setStatus('Failed to load frames: ' + (e.message || e), true);
+      }
+    };
+
+    toggleBtn.addEventListener('click', () => {
+      const opening = panel.hidden;
+      panel.hidden = !opening;
+      toggleBtn.classList.toggle('active', opening);
+      toggleBtn.textContent = opening ? 'Close editor' : 'Edit frames';
+      if (opening && !loaded) loadEditorData();
+    });
+
+    $('fe-mode').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-mode]');
+      if (!btn) return;
+      previewMode = btn.dataset.mode;
+      $('fe-mode').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+      renderList();
+      renderPreview();
+      renderVarChips();
+    });
+
+    $('fe-details').addEventListener('focus', () => { lastFocusedInput = $('fe-details'); });
+    $('fe-state').addEventListener('focus', () => { lastFocusedInput = $('fe-state'); });
+
+    $('fe-details').addEventListener('input', () => {
+      if (!frames[selectedIdx]) return;
+      frames[selectedIdx].details = $('fe-details').value;
+      renderList();
+      renderPreview();
+    });
+    $('fe-state').addEventListener('input', () => {
+      if (!frames[selectedIdx]) return;
+      frames[selectedIdx].state = $('fe-state').value;
+      renderList();
+      renderPreview();
+    });
+    $('fe-requires').addEventListener('input', () => {
+      if (!frames[selectedIdx]) return;
+      frames[selectedIdx].requires = $('fe-requires').value.split(',').map((s) => s.trim()).filter(Boolean);
+      renderPreview();
+    });
+    $('fe-enabled').addEventListener('change', () => {
+      if (!frames[selectedIdx]) return;
+      frames[selectedIdx].enabled = $('fe-enabled').checked;
+      renderList();
+      renderPreview();
+    });
+
+    $('fe-var-search').addEventListener('input', renderVarChips);
+
+    $('fe-add').addEventListener('click', () => {
+      frames.push({ details: 'Working in {project}', state: '{modelPretty} · {todayHours} today', requires: [], enabled: true });
+      selectedIdx = frames.length - 1;
+      renderList();
+      renderForm();
+      $('fe-details').focus();
+    });
+
+    $('fe-reset').addEventListener('click', () => {
+      if (!defaultFrames.length) return;
+      frames = defaultFrames.map((f) => ({ ...f, requires: f.requires.slice() }));
+      selectedIdx = 0;
+      setStatus('Reset to shipped defaults (not saved yet)');
+      renderList();
+      renderForm();
+    });
+
+    $('fe-save').addEventListener('click', async () => {
+      setStatus('Saving…');
+      try {
+        const r = await fetch('/api/frames', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ frames }),
+        });
+        const d = await r.json();
+        if (!r.ok || !d.ok) {
+          setStatus(d.error || 'Validation failed', true);
+          return;
+        }
+        setStatus('Saved to config.json');
+        await refreshState();
+      } catch (e) {
+        setStatus('Save failed: ' + (e.message || e), true);
+      }
+    });
+  }
+  setupFrameEditor();
+
   // Initial load.
   (async () => {
     await refreshState();

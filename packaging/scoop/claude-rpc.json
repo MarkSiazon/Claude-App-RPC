@@ -1,0 +1,27 @@
+{
+  "version": "1.4.2",
+  "description": "Discord Rich Presence for Claude Code — live model, project, tokens, and lifetime stats.",
+  "homepage": "https://claude-rpc.com",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/rar-file/claude-rpc/releases/download/v1.4.2/claude-rpc.exe",
+      "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  },
+  "bin": "claude-rpc.exe",
+  "checkver": {
+    "github": "https://github.com/rar-file/claude-rpc"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/rar-file/claude-rpc/releases/download/v$version/claude-rpc.exe"
+      }
+    }
+  },
+  "notes": [
+    "No install scripts are executed during Scoop installation.",
+    "Run 'claude-rpc setup' to register Claude Code hooks and start the daemon."
+  ]
+}

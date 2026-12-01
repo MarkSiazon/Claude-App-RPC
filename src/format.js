@@ -1068,8 +1068,9 @@ export function applyTrigger(state, cfg = {}) {
   return state;
 }
 
-// True when `requires` (string or array of strings) all resolve to non-zero / non-empty.
+// True when frame is enabled and `requires` (string or array of strings) all resolve to non-zero / non-empty.
 export function framePasses(frame, vars) {
+  if (!frame || frame.enabled === false) return false;
   const req = frame.requires;
   if (!req) return true;
   const keys = Array.isArray(req) ? req : [req];

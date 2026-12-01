@@ -8,7 +8,15 @@ import { readAggregate } from '../scanner.js';
 import { generateInsights } from '../insights.js';
 import { badgeSvg } from '../badge.js';
 import { renderCard } from '../card.js';
-import { snapshot, windowedAggregate, aggregateToCsv, wrappedData } from './api.js';
+import {
+  snapshot,
+  windowedAggregate,
+  aggregateToCsv,
+  wrappedData,
+  getFramesPayload,
+  previewFrames,
+  saveFramesConfig,
+} from './api.js';
 
 export const JSON_HEADERS = {
   'content-type': 'application/json',
@@ -88,4 +96,88 @@ ROUTES.set('GET /api/card.svg', (req, res, { query }) => {
     'cache-control': 'max-age=60, public',
   });
   res.end(svg);
+});
+
+const MAX_BODY_BYTES = 64 * 1024;
+
+// Defense-in-depth against cross-site CSRF on mutating/POST localhost routes:
+//   1. If an Origin header is present, its hostname must be loopback.
+//   2. Content-Type must be application/json (non-CORS-safelisted, forcing
+//      preflight on cross-origin browser requests instead of allowing text/plain).
+function assertLocalJsonPost(req) {
+  const origin = req.headers.origin;
+  if (origin !== undefined) {
+    let host;
+    try {
+      host = new URL(String(origin)).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    } catch {
+      throw Object.assign(new Error('forbidden origin'), { status: 403 });
+    }
+    if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1') {
+      throw Object.assign(new Error('forbidden origin'), { status: 403 });
+    }
+  }
+  const ct = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (ct !== 'application/json') {
+    throw Object.assign(new Error('content-type must be application/json'), { status: 415 });
+  }
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(Object.assign(new Error('payload too large'), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(Object.assign(new Error('invalid JSON body'), { status: 400 }));
+      }
+    });
+    req.on('error', (err) => reject(err));
+  });
+}
+
+// Frame Editor API: read editable frames + live/sample vars + variable catalog.
+ROUTES.set('GET /api/frames', (req, res) => {
+  res.writeHead(200, JSON_HEADERS);
+  res.end(JSON.stringify(getFramesPayload()));
+});
+
+// Pure server-side preview using the exact same fillTemplate + framePasses engine.
+ROUTES.set('POST /api/frames/preview', async (req, res) => {
+  try {
+    assertLocalJsonPost(req);
+    const body = await readJsonBody(req);
+    const result = previewFrames(body.frames, { mode: body.mode });
+    res.writeHead(result.ok ? 200 : 400, JSON_HEADERS);
+    res.end(JSON.stringify(result));
+  } catch (e) {
+    res.writeHead(e.status || 400, JSON_HEADERS);
+    res.end(JSON.stringify({ ok: false, error: e.message || 'bad request' }));
+  }
+});
+
+// Persist validated rotation frames atomically into config.json.
+ROUTES.set('POST /api/frames', async (req, res) => {
+  try {
+    assertLocalJsonPost(req);
+    const body = await readJsonBody(req);
+    const result = saveFramesConfig(body.frames);
+    res.writeHead(result.ok ? 200 : 400, JSON_HEADERS);
+    res.end(JSON.stringify(result));
+  } catch (e) {
+    res.writeHead(e.status || 400, JSON_HEADERS);
+    res.end(JSON.stringify({ ok: false, error: e.message || 'bad request' }));
+  }
 });

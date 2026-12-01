@@ -188,7 +188,13 @@ export class Client extends EventEmitter {
   // error/timeout. Never rejects — callers race/sequence these freely.
   _tryConnect(p) {
     return new Promise((resolve) => {
-      const s = net.createConnection(p);
+      let s;
+      try {
+        s = net.createConnection(p);
+      } catch {
+        resolve(null);
+        return;
+      }
       let timer = null;
       const cleanup = () => {
         clearTimeout(timer);
@@ -257,7 +263,7 @@ export class Client extends EventEmitter {
 
     socket.on('data', (chunk) => this._onData(chunk));
     socket.on('close', () => this._onClose('Connection ended'));
-    socket.on('error', () => this._onClose('socket error'));
+    socket.on('error', (err) => this._onClose(err?.code || err?.message || 'socket error'));
 
     this._send(OP_HANDSHAKE, { v: 1, client_id: this.clientId });
 
@@ -267,12 +273,14 @@ export class Client extends EventEmitter {
   }
 
   _send(op, data) {
-    if (!this.socket) return;
+    if (!this.socket || this.socket.destroyed) return;
     try {
       this.socket.write(encodeFrame(op, data));
-    } catch {
-      // Broken pipe mid-write — the 'close'/'error' handler will drive the
-      // daemon's reconnect. Swallow so a write race can't crash the process.
+    } catch (err) {
+      // Broken pipe mid-write (common on Windows named pipes when Discord exits
+      // abruptly). Tear down immediately so in-flight requests reject right away
+      // instead of hanging until the 10s request timeout.
+      this._onClose(err?.code || err?.message || 'write failed');
     }
   }
 
