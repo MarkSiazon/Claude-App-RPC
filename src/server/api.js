@@ -2,18 +2,26 @@
 // over the aggregate + state files; no HTTP concerns. Tested separately
 // from the routing layer.
 
-import { basename } from 'node:path';
+import { basename, dirname } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { readActiveState } from '../state.js';
 import { buildVars, fillTemplate, applyIdle, framePasses, humanModel } from '../format.js';
 import { readAggregate, findLiveSessions, dayKey } from '../scanner.js';
 import { loadConfig as loadSharedConfig } from '../config.js';
+import { DEFAULT_CONFIG } from '../default-config.js';
+import { CONFIG_PATH } from '../paths.js';
+import { renameSyncRetry } from '../atomic-rename.js';
+
+function effectiveConfigPath(override) {
+  return override || process.env.CLAUDE_RPC_CONFIG_PATH || CONFIG_PATH;
+}
 
 // Re-export under the historical name so any external callers (e.g. tests
 // that did `import { loadConfig } from '../api.js'`) still resolve.
 // Internally everything uses the shared loader so a bad config doesn't
 // blank out the dashboard with `{}` — it falls back to defaults.
-export function loadConfig() {
-  return loadSharedConfig();
+export function loadConfig(configPath) {
+  return loadSharedConfig({ path: effectiveConfigPath(configPath) });
 }
 
 export function rangeToDays(range) {
@@ -262,4 +270,198 @@ export function aggregateToCsv(agg) {
     ].join(','));
   }
   return rows.join('\n') + '\n';
+}
+
+// ── Frame Editor & Live Preview helpers ──────────────────────────────────────
+
+const MAX_FRAMES = 50;
+const MAX_TEMPLATE_LEN = 256;
+const VAR_KEY_RE = /^[A-Za-z0-9_]{1,64}$/;
+
+// Realistic sample state + aggregate so the Frame Editor's Live Preview renders
+// meaningful Discord cards even on a fresh install or when Claude Code is idle.
+export function buildSampleVars(config = loadConfig()) {
+  const now = Date.now();
+  const todayStr = dayKey(now);
+  const sampleState = {
+    status: 'working',
+    model: 'claude-sonnet-4-6',
+    cwd: '/workspace/claude-rpc',
+    currentTool: 'Edit',
+    currentFile: '/workspace/claude-rpc/src/daemon.js',
+    sessionStart: now - 42 * 60_000,
+    lastActivity: now - 5_000,
+    messages: 18,
+    tools: 64,
+    filesOpened: ['src/daemon.js', 'src/watch-poll.js', 'test/watch-poll.test.js'],
+    filesEdited: ['src/daemon.js', 'src/watch-poll.js'],
+    filesRead: ['src/discord-ipc.js'],
+    tokens: { input: 24500, output: 14200, cacheRead: 185000, cacheWrite: 12000 },
+    toolBreakdown: { Edit: 24, Read: 28, Bash: 12 },
+    usage: { sessionPct: 28, weeklyPct: 41, fetchedAt: now },
+  };
+  const sampleAggregate = {
+    activeMs: 142 * 3_600_000,
+    wallMs: 180 * 3_600_000,
+    sessions: 84,
+    userMessages: 1420,
+    toolCalls: 6840,
+    uniqueFiles: 312,
+    inputTokens: 1_850_000,
+    outputTokens: 920_000,
+    cacheReadTokens: 24_500_000,
+    cacheWriteTokens: 1_240_000,
+    linesAdded: 18420,
+    linesRemoved: 6310,
+    linesNet: 12110,
+    streak: 14,
+    longestStreak: 29,
+    daysSinceFirst: 68,
+    estimatedCost: 48.25,
+    peakHour: { hour: 21, activeMs: 18 * 3_600_000 },
+    bestDay: { day: todayStr, activeMs: 6.4 * 3_600_000 },
+    topEditedFiles: [{ path: '/workspace/claude-rpc/src/daemon.js', count: 47 }],
+    languages: {
+      JavaScript: { edits: 410, files: 42 },
+      TypeScript: { edits: 195, files: 18 },
+      CSS: { edits: 88, files: 7 },
+    },
+    toolBreakdown: { Read: 2400, Edit: 1900, Bash: 1120 },
+    projects: {
+      'claude-rpc': { activeMs: 64 * 3_600_000, sessions: 38, userMessages: 610, toolCalls: 2900 },
+    },
+    byDay: {
+      [todayStr]: {
+        activeMs: 2.6 * 3_600_000,
+        sessions: 3,
+        userMessages: 42,
+        toolCalls: 165,
+        linesAdded: 480,
+        linesRemoved: 120,
+        inputTokens: 82000,
+        outputTokens: 41000,
+        cacheReadTokens: 920000,
+        cacheWriteTokens: 54000,
+        cost: 2.15,
+      },
+    },
+  };
+  return buildVars(sampleState, config, sampleAggregate);
+}
+
+// Validate and normalize a rotation frames array before previewing or saving.
+export function validateFrames(frames) {
+  if (!Array.isArray(frames)) {
+    return { ok: false, error: 'frames must be an array' };
+  }
+  if (frames.length === 0) {
+    return { ok: false, error: 'at least one frame is required' };
+  }
+  if (frames.length > MAX_FRAMES) {
+    return { ok: false, error: `too many frames (max ${MAX_FRAMES})` };
+  }
+  const normalized = [];
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    if (!f || typeof f !== 'object' || Array.isArray(f)) {
+      return { ok: false, error: `frame #${i + 1} must be an object` };
+    }
+    const details = typeof f.details === 'string' ? f.details.trim() : '';
+    const state = typeof f.state === 'string' ? f.state.trim() : '';
+    if (details.length > MAX_TEMPLATE_LEN || state.length > MAX_TEMPLATE_LEN) {
+      return { ok: false, error: `frame #${i + 1} exceeds ${MAX_TEMPLATE_LEN} characters` };
+    }
+    const enabled = f.enabled !== false;
+    if (enabled && !details && !state) {
+      return { ok: false, error: `frame #${i + 1} needs details or state text` };
+    }
+    let requires = [];
+    if (typeof f.requires === 'string') {
+      requires = f.requires.split(',').map((s) => s.trim()).filter(Boolean);
+    } else if (Array.isArray(f.requires)) {
+      requires = f.requires.map((s) => String(s || '').trim()).filter(Boolean);
+    }
+    for (const k of requires) {
+      if (!VAR_KEY_RE.test(k)) {
+        return { ok: false, error: `frame #${i + 1} has invalid requires variable "${k}"` };
+      }
+    }
+    const out = { details, state };
+    if (requires.length) out.requires = requires;
+    if (!enabled) out.enabled = false;
+    normalized.push(out);
+  }
+  return { ok: true, frames: normalized };
+}
+
+export function previewFrames(rawFrames, { mode = 'live', configPath } = {}) {
+  const checked = validateFrames(rawFrames);
+  if (!checked.ok) return checked;
+  const config = loadConfig(configPath);
+  const vars = mode === 'sample' ? buildSampleVars(config) : snapshot().vars;
+  const rendered = checked.frames.map((f) => ({
+    raw: f,
+    details: fillTemplate(f.details || '', vars).slice(0, 128),
+    state: fillTemplate(f.state || '', vars).slice(0, 128),
+    passes: framePasses(f, vars),
+    enabled: f.enabled !== false,
+    requires: f.requires || [],
+  }));
+  return { ok: true, mode: mode === 'sample' ? 'sample' : 'live', frames: rendered };
+}
+
+export function getFramesPayload({ configPath } = {}) {
+  const config = loadConfig(configPath);
+  const snap = snapshot();
+  const sampleVars = buildSampleVars(config);
+  const rotation = Array.isArray(config.presence?.rotation) ? config.presence.rotation : [];
+  const frames = rotation.map((f) => ({
+    details: f.details || '',
+    state: f.state || '',
+    requires: Array.isArray(f.requires) ? f.requires : (f.requires ? [f.requires] : []),
+    enabled: f.enabled !== false,
+  }));
+  const defaultFrames = (DEFAULT_CONFIG.presence?.rotation || []).map((f) => ({
+    details: f.details || '',
+    state: f.state || '',
+    requires: Array.isArray(f.requires) ? f.requires : (f.requires ? [f.requires] : []),
+    enabled: f.enabled !== false,
+  }));
+  return {
+    frames,
+    defaultFrames,
+    liveVars: snap.vars || {},
+    sampleVars,
+    varKeys: Object.keys(sampleVars).sort(),
+  };
+}
+
+export function saveFramesConfig(rawFrames, { configPath } = {}) {
+  const checked = validateFrames(rawFrames);
+  if (!checked.ok) return checked;
+  const target = effectiveConfigPath(configPath);
+  let existing = {};
+  if (existsSync(target)) {
+    try {
+      const parsed = JSON.parse(readFileSync(target, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) existing = parsed;
+    } catch {
+      existing = {};
+    }
+  }
+  const next = {
+    ...existing,
+    presence: {
+      ...(existing.presence && typeof existing.presence === 'object' && !Array.isArray(existing.presence)
+        ? existing.presence
+        : {}),
+      rotation: checked.frames,
+    },
+  };
+  const dir = dirname(target);
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  const tmp = `${target}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n', 'utf8');
+  renameSyncRetry(tmp, target);
+  return { ok: true, frames: checked.frames };
 }

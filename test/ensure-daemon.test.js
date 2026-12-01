@@ -6,11 +6,11 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const { shouldSpawnDaemon, claimSingleInstance, isAlive } = await import('../src/ensure-daemon.js');
+const { shouldSpawnDaemon, claimSingleInstance, releasePidFile, isAlive } = await import('../src/ensure-daemon.js');
 
 const NOW = 1_000_000;
 const COOL = 15_000;
@@ -84,4 +84,33 @@ test('claimSingleInstance: our OWN recycled pid in the file is reclaimed, not mi
   const r = claimSingleInstance({ pidPath, pid: 1234, alive: () => true });
   assert.equal(r, null, 'owner === our pid cannot be a different live daemon → reclaim');
   assert.equal(readFileSync(pidPath, 'utf8'), '1234');
+});
+
+test('claimSingleInstance: waits briefly for a freshly-created 0-byte pid file before reclaiming', (t) => {
+  const pidPath = tmp(t);
+  writeFileSync(pidPath, '');
+  let slept = 0;
+  const r = claimSingleInstance({
+    pidPath,
+    pid: 1234,
+    alive: (p) => p === 55555,
+    sleep: () => {
+      slept += 1;
+      // Simulate the winning daemon finishing its write during the grace wait.
+      writeFileSync(pidPath, '55555');
+    },
+  });
+  assert.equal(slept, 1);
+  assert.equal(r, 55555);
+  assert.equal(readFileSync(pidPath, 'utf8'), '55555');
+});
+
+test('releasePidFile: removes only when PID matches ours', (t) => {
+  const pidPath = tmp(t);
+  writeFileSync(pidPath, '7777');
+  assert.equal(releasePidFile({ pidPath, pid: 8888 }), false);
+  assert.equal(existsSync(pidPath), true, 'must not remove another daemon PID file');
+  assert.equal(releasePidFile({ pidPath, pid: 7777 }), true);
+  assert.equal(existsSync(pidPath), false);
+  assert.equal(releasePidFile({ pidPath, pid: 7777 }), false);
 });

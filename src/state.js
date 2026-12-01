@@ -132,10 +132,17 @@ function releaseLock(fd, lockPath) {
     /* already closed */
   }
   if (!ours) return;
-  try {
-    unlinkSync(lockPath);
-  } catch {
-    /* already removed */
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      unlinkSync(lockPath);
+      return;
+    } catch (e) {
+      if (process.platform === 'win32' && e && (e.code === 'EPERM' || e.code === 'EBUSY' || e.code === 'EACCES') && attempt < 2) {
+        sleepSync(5);
+        continue;
+      }
+      return;
+    }
   }
 }
 
@@ -199,7 +206,8 @@ export function writeState(next, sessionId) {
 // ensureDir (the hot write path). 60s grace so we never race a live writer.
 export function sweepStaleStateTmp(now = Date.now()) {
   try {
-    const re = new RegExp(`^${basename(STATE_PATH).replace(/\./g, '\\.')}\\.\\d+\\.tmp$`);
+    // Match both legacy `state.json.<pid>.tmp` and per-session `state-<sid>.json.<pid>.tmp`.
+    const re = /^state(-.+)?\.json\.\d+\.tmp$/;
     for (const name of readdirSync(STATE_DIR)) {
       if (!re.test(name)) continue;
       const full = join(STATE_DIR, name);

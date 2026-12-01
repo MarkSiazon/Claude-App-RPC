@@ -309,6 +309,25 @@ test('in-flight setActivity rejects if the connection drops', async (t) => {
   await assert.rejects(() => client.user.setActivity({ details: 'x' }));
 });
 
+test('synchronous write throw on broken pipe tears down and rejects pending request immediately', async (t) => {
+  const fake = await startFakeDiscord(t, {
+    onHandshake: (socket) => sendReady(socket, { username: 'u' }),
+  });
+  const client = new Client({ clientId: 'c', transport: { pathList: [fake.sockPath] } });
+  t.after(() => client.destroy());
+  await client.login();
+
+  let disconnected = false;
+  client.once('disconnected', () => { disconnected = true; });
+  client.socket.write = () => {
+    const err = new Error('write EPIPE');
+    err.code = 'EPIPE';
+    throw err;
+  };
+  await assert.rejects(() => client.user.setActivity({ details: 'x' }), /EPIPE/);
+  assert.equal(disconnected, true);
+});
+
 // ── Party size (concurrent sessions) ─────────────────────────────────────
 test('formatActivity maps party fields to Discord party shape', () => {
   const { activity } = formatActivity({

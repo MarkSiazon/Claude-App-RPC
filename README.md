@@ -64,7 +64,7 @@ Detects Node (installs the npm package) or falls back to the prebuilt Apple-Sili
 brew install rar-file/claude-rpc/claude-rpc && claude-rpc setup
 ```
 
-**Windows (no Node required)** — [grab the portable exe from the latest release](https://github.com/rar-file/claude-rpc/releases/latest), then:
+**Windows (no Node required)** — [grab the portable exe from the latest release](https://github.com/rar-file/claude-rpc/releases/latest) (or see [`docs/PACKAGING.md`](docs/PACKAGING.md) for Scoop, WinGet, and Debian `.deb` manifests), then:
 
 ```sh
 claude-rpc setup

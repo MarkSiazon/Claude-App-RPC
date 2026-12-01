@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import './safe-stdio.js';
-import { existsSync, unlinkSync, watch, appendFileSync, mkdirSync, statSync, renameSync, readdirSync } from 'node:fs';
+import { existsSync, watch, appendFileSync, mkdirSync, statSync, readdirSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { renameSyncRetry } from './atomic-rename.js';
 import { Client, isBridgeUser } from './discord-ipc.js';
 import { readState, sweepStaleStateTmp, listSessionStates, sweepStaleSessionStates } from './state.js';
 import { makeRotationCursor, pickFrames, selectFrame, resolveLargeImageKey, shouldShowGithubButton, pickActiveSession, throttleDecision } from './presence.js';
@@ -18,10 +19,16 @@ import { selfHealOnUpdate } from './install.js';
 import { VERSION } from './version.js';
 import { desktopNotify, postWebhook, shouldWebhook, shouldNotify, sanitizeLabel } from './notify.js';
 import { humanProject } from './format.js';
-import { CONFIG_PATH, STATE_PATH, PID_PATH, LOG_PATH, STATE_DIR, AGGREGATE_PATH, PAUSE_PATH } from './paths.js';
+import { CONFIG_PATH, STATE_PATH, LOG_PATH, STATE_DIR, AGGREGATE_PATH, PAUSE_PATH } from './paths.js';
 import { readUsageCache, pollUsage } from './usage.js';
-import { pollDecision, pollIntervalMs } from './watch-poll.js';
-import { claimSingleInstance } from './ensure-daemon.js';
+import {
+  pollDecision,
+  pollIntervalMs,
+  filenameMatches,
+  normalizePathForMatch,
+  isIpcConnectionError,
+} from './watch-poll.js';
+import { claimSingleInstance, releasePidFile } from './ensure-daemon.js';
 
 if (!existsSync(STATE_DIR)) mkdirSync(STATE_DIR, { recursive: true });
 
@@ -36,7 +43,7 @@ function maybeRotateLog() {
   try {
     const st = statSync(LOG_PATH);
     if (st.size <= LOG_ROTATE_BYTES) return;
-    renameSync(LOG_PATH, LOG_PATH + '.1');
+    renameSyncRetry(LOG_PATH, LOG_PATH + '.1');
   } catch {
     // No log file yet, or rename failed (another daemon is rotating
     // simultaneously). Either case is safe to ignore — we'll just keep
@@ -304,8 +311,8 @@ function resolvePresence(opts = {}) {
         }
       }
       if (!tpath && state.cwd) {
-        const cwdLower = state.cwd.toLowerCase();
-        tpath = live.find((s) => (s.cwd || '').toLowerCase() === cwdLower)?.path || null;
+        const cwdNorm = normalizePathForMatch(state.cwd);
+        tpath = live.find((s) => normalizePathForMatch(s.cwd) === cwdNorm)?.path || null;
       }
       if (tpath) {
         const t = readSessionTokens(tpath);
@@ -622,7 +629,7 @@ async function doSend({ kind, activity, hash, logMsg }) {
     // a backoff reconnect so we self-heal — guarded to connection-shaped errors
     // so a one-off app error (e.g. a rate-limit rejection) just waits for the
     // next push's retry instead of needlessly bouncing a healthy socket.
-    if (isConnectionError(e)) {
+    if (isIpcConnectionError(e)) {
       log('setActivity error looks connection-level — forcing reconnect');
       connected = false;
       resetTransmit();
@@ -639,19 +646,6 @@ function resetTransmit() {
   lastSentHash = '';
   pendingSend = null;
   if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
-}
-
-// Heuristic: does this error indicate the IPC transport itself is dead
-// (vs. a transient/application-level failure)? Matches the common broken-pipe
-// / closed-socket shapes from our IPC client (src/discord-ipc.js) and the net
-// socket so we only force a reconnect when the connection is actually gone.
-function isConnectionError(e) {
-  const code = (e && e.code) || '';
-  // ETIMEDOUT: request() now deadlines nonce replies — a half-open pipe that
-  // acks writes but never answers is a dead transport, so reconnect.
-  if (['EPIPE', 'ECONNRESET', 'ENOENT', 'ECONNREFUSED', 'ETIMEDOUT', 'ERR_STREAM_WRITE_AFTER_END'].includes(code)) return true;
-  const m = String((e && e.message) || '').toLowerCase();
-  return /closed|reset|broken pipe|not connected|disconnect|write after end|socket|econnreset|epipe|connection/.test(m);
 }
 
 async function connect() {
@@ -704,6 +698,8 @@ function scheduleReconnect(reason = 'reconnect') {
   reconnectDelayMs = Math.min(RECONNECT_CAP_MS, reconnectDelayMs * 2);
 }
 
+const activeWatchers = [];
+
 function watchFiles() {
   // Single source of truth for every on-disk change the daemon reacts to.
   // Each target is covered two ways at once: a directory watcher (instant)
@@ -718,7 +714,7 @@ function watchFiles() {
     // path dead for every real session, leaving only the poll tick.
     {
       path: STATE_PATH, label: 'state', onChange: pushPresence,
-      matches: (f) => /^state(-.+)?\.json$/.test(f),
+      matches: (f) => /^state(-.+)?\.json$/i.test(f),
       scanDir: STATE_DIR,
     },
     { path: PAUSE_PATH, label: 'pause', onChange: pushPresence },
@@ -735,39 +731,42 @@ function watchFiles() {
     } },
   ];
 
-  // Last mtime we've reacted to, per target. Updated by BOTH the watcher and
-  // the poll, so a change one path already handled resolves to a no-op for
-  // the other (pollDecision → 'idle') instead of a duplicate push — and the
-  // poll only logs a "fallback caught it" line for events the watcher truly
-  // missed, not for everything it already handled.
+  // Last mtime we've reacted to, per target (`null` = observed absent). Updated
+  // by BOTH the watcher and the poll, so a change one path already handled
+  // resolves to a no-op for the other (pollDecision → 'idle') instead of a
+  // duplicate push — and the poll detects files appearing after startup (e.g.
+  // pause.json or config.json created via atomic rename on Windows) as well as
+  // disappearing (e.g. pause.json removed by `claude-rpc resume`).
   const lastMtime = new Map();
   // Current mtime for a target: single file by default, or the max across a
-  // directory's matching files for family targets (state-<sid>.json). Max is
-  // monotone under writes, so pollDecision's `cur > prev` still works; a
-  // deleted session file lowers it, which correctly doesn't fire.
+  // directory's matching files for family targets (state-<sid>.json). Returns
+  // `null` when absent (no matching files), `undefined` on transient stat error.
   const statTarget = (t) => {
     if (t.scanDir) {
-      let max;
+      let max = null;
       try {
         for (const name of readdirSync(t.scanDir)) {
           if (!t.matches(name)) continue;
           try {
             const m = statSync(join(t.scanDir, name)).mtimeMs;
-            if (max === undefined || m > max) max = m;
+            if (max === null || m > max) max = m;
           } catch { /* file vanished mid-scan */ }
         }
-      } catch { /* dir missing (pre-first-hook) */ }
+      } catch (e) {
+        return e && e.code === 'ENOENT' ? null : undefined;
+      }
       return max;
     }
-    try { return existsSync(t.path) ? statSync(t.path).mtimeMs : undefined; }
+    try { return existsSync(t.path) ? statSync(t.path).mtimeMs : null; }
     catch { return undefined; /* mid-rename; a later observation records it */ }
   };
   const recordMtime = (t) => {
     const m = statTarget(t);
     if (m !== undefined) lastMtime.set(t.path, m);
   };
-  // Seed baselines so the first poll tick doesn't fire for files that merely
-  // already existed when the daemon started.
+  // Seed baselines (including `null` for currently-absent files) so the first
+  // poll tick doesn't fire for files that merely existed at startup, while still
+  // firing when an absent file later appears on Windows.
   targets.forEach((t) => recordMtime(t));
 
   const fire = (t, viaPoll) => {
@@ -794,14 +793,19 @@ function watchFiles() {
     if (!existsSync(dir)) continue;
     let timer = null;
     try {
-      watch(dir, (event, filename) => {
+      const watcher = watch(dir, (event, filename) => {
         const hits = filename
-          ? group.filter((t) => (t.matches ? t.matches(String(filename)) : basename(t.path) === filename))
+          ? group.filter((t) => (t.matches ? t.matches(String(filename)) : filenameMatches(basename(t.path), filename)))
           : group;
         if (!hits.length) return;
         clearTimeout(timer);
         timer = setTimeout(() => hits.forEach((t) => fire(t, false)), 250);
       });
+      watcher.on('error', (err) => {
+        log(`watch error for ${dir} (poll fallback still covers it):`, err?.message || String(err));
+        try { watcher.close(); } catch { /* already closed */ }
+      });
+      activeWatchers.push(watcher);
     } catch (e) {
       log(`watch failed for ${dir} (poll fallback still covers it):`, e.message);
     }
@@ -837,11 +841,14 @@ async function runBackgroundScan({ force = false } = {}) {
 
 function shutdown() {
   log('Shutting down…');
-  // Both calls below are best-effort cleanup on the way out the door.
-  // If the IPC client is already half-dead or the PID file was removed
-  // by something else, we don't care — we're exiting anyway.
+  // Best-effort cleanup on the way out the door: close directory watchers so
+  // Windows releases directory handles cleanly, tear down Discord IPC, and
+  // remove the PID file only if it still belongs to this process.
+  for (const w of activeWatchers) {
+    try { w.close(); } catch { /* already closed */ }
+  }
   try { client?.destroy(); } catch { /* IPC already gone */ }
-  try { if (existsSync(PID_PATH)) unlinkSync(PID_PATH); } catch { /* race vs another shutdown */ }
+  releasePidFile();
   process.exit(0);
 }
 
