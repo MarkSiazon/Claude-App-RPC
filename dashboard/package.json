@@ -135,6 +135,8 @@
     "afterPack": "scripts/mac-adhoc-sign.js"
   },
   "overrides": {
-    "minimatch": "^11.0.5"
+    "glob": "^14.0.8",
+    "minimatch": "^11.0.5",
+    "tar": "^8.1.4"
   }
 }
