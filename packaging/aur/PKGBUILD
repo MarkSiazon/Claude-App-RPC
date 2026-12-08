@@ -1,0 +1,22 @@
+# Maintainer: Archer Simmons <https://claude-rpc.com>
+# Regenerate via: node scripts/generate-manifests.mjs --aur-sha256 <64-hex>
+pkgname=claude-rpc
+pkgver=1.4.2
+pkgrel=1
+pkgdesc="Discord Rich Presence for Claude Code — live model, project, tokens, and lifetime stats."
+arch=('any')
+url='https://claude-rpc.com'
+license=('MIT')
+depends=('nodejs>=18')
+source=("claude-rpc-${pkgver}.tar.gz::https://github.com/rar-file/claude-rpc/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('0000000000000000000000000000000000000000000000000000000000000000')
+
+package() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  install -dm755 "${pkgdir}/usr/lib/${pkgname}" "${pkgdir}/usr/bin"
+  cp -r bin src "${pkgdir}/usr/lib/${pkgname}/"
+  install -Dm644 package.json config.example.json README.md SECURITY.md LICENSE "${pkgdir}/usr/lib/${pkgname}/"
+  chmod 755 "${pkgdir}/usr/lib/${pkgname}/bin/claude-rpc.js"
+  ln -s "/usr/lib/${pkgname}/bin/claude-rpc.js" "${pkgdir}/usr/bin/${pkgname}"
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

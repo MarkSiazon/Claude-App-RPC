@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  buildAurManifests,
   buildScoopManifest,
   buildWingetManifests,
   validatePackagingRepo,
@@ -28,11 +29,29 @@ test('buildScoopManifest emits valid JSON with pinned version and no install hoo
 
 test('buildWingetManifests emits consistent 3-file WinGet 1.6.0 manifests', () => {
   const sha = 'b'.repeat(64);
-  const { versionYaml, localeYaml, installerYaml } = buildWingetManifests({ version: '1.9.0', sha256: sha });
+  const { versionYaml, localeYaml, installerYaml } = buildWingetManifests({
+    version: '1.9.0',
+    sha256: sha,
+  });
   assert.match(versionYaml, /PackageVersion: 1\.9\.0/);
   assert.match(localeYaml, /ReleaseNotesUrl: .*\/v1\.9\.0/);
   assert.match(installerYaml, new RegExp(`InstallerSha256: ${sha.toUpperCase()}`));
   assert.match(installerYaml, /InstallerType: portable/);
+});
+
+test('buildAurManifests emits consistent PKGBUILD and .SRCINFO with zero install scripts', () => {
+  const sha = 'c'.repeat(64);
+  const { pkgbuild, srcinfo } = buildAurManifests({ version: '1.9.0', sha256: sha });
+  assert.match(pkgbuild, /^pkgver=1\.9\.0$/m);
+  assert.match(pkgbuild, /^arch=\('any'\)$/m);
+  assert.match(pkgbuild, /^depends=\('nodejs>=18'\)$/m);
+  assert.match(pkgbuild, new RegExp(`^sha256sums=\\('${sha}'\\)$`, 'm'));
+  assert.equal(/^\s*install=/m.test(pkgbuild), false, 'PKGBUILD must not define install= hook');
+  assert.equal(/\bnpm\s+(?:ci|install)\b/.test(pkgbuild), false, 'PKGBUILD must not run npm install');
+  assert.match(srcinfo, /^\tpkgver = 1\.9\.0$/m);
+  assert.match(srcinfo, /^\tdepends = nodejs>=18$/m);
+  assert.match(srcinfo, new RegExp(`^\\tsha256sums = ${sha}$`, 'm'));
+  assert.match(srcinfo, /v1\.9\.0\.tar\.gz$/m);
 });
 
 test('root package.json preserves zero runtime dependencies and zero npm install scripts', () => {
