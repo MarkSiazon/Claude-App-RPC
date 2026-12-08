@@ -1,0 +1,12 @@
+pkgbase = claude-rpc
+	pkgdesc = Discord Rich Presence for Claude Code — live model, project, tokens, and lifetime stats.
+	pkgver = 1.4.2
+	pkgrel = 1
+	url = https://claude-rpc.com
+	arch = any
+	license = MIT
+	depends = nodejs>=18
+	source = claude-rpc-1.4.2.tar.gz::https://github.com/rar-file/claude-rpc/archive/refs/tags/v1.4.2.tar.gz
+	sha256sums = 0000000000000000000000000000000000000000000000000000000000000000
+
+pkgname = claude-rpc
