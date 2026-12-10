@@ -4,14 +4,14 @@ import { fmtCost, ratesFor } from './pricing.js';
 import { languageOf } from './languages.js';
 import { detectGitBranch, detectGitRepo } from './git.js';
 import { fmtResetTime, fmtResetDay } from './usage.js';
-import { fmtNum, fmtHours } from './fmt.js';
+import { fmtNum, fmtHours, formatNumber, formatDate, resolveLocale } from './fmt.js';
 
 const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
-function fmtLinesNet(n) {
-  if (!n) return '0';
+function fmtLinesNet(n, locale = null) {
+  if (!n) return locale ? formatNumber(0, locale) : '0';
   const sign = n > 0 ? '+' : '−';
-  return `${sign}${fmtNum(Math.abs(n))}`;
+  return `${sign}${fmtNum(Math.abs(n), locale)}`;
 }
 
 function topEntry(map) {
@@ -28,9 +28,11 @@ function topN(map, n = 3) {
   return Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, n);
 }
 
-function fmtHourLocal(ms) {
+function fmtHourLocal(ms, locale = null) {
   if (!ms) return '';
   const d = new Date(ms);
+  const loc = resolveLocale(locale);
+  if (loc) return formatDate(d, loc, { hour: '2-digit', minute: '2-digit' });
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
@@ -62,9 +64,9 @@ function fmtToolElapsed(ms) {
   return `${h}h ${m}m`;
 }
 
-function plural(n, sing, plur) {
+function plural(n, sing, plur, locale = null) {
   const word = n === 1 ? sing : (plur || `${sing}s`);
-  return `${fmtNum(n)} ${word}`;
+  return `${fmtNum(n, locale)} ${word}`;
 }
 
 // claude-opus-4-7 → Opus 4.7 · claude-sonnet-4-6-20250514 → Sonnet 4.6 ·
@@ -197,6 +199,7 @@ function prettyFilePath(p) {
 }
 
 export function buildVars(state, config, aggregate) {
+  const locale = resolveLocale(config?.locale);
   const sessionReal = (state.tokens?.input || 0) + (state.tokens?.output || 0);
   const sessionCacheRead = state.tokens?.cacheRead || 0;
   const sessionCacheWrite = state.tokens?.cacheWrite || 0;
@@ -306,10 +309,16 @@ export function buildVars(state, config, aggregate) {
 
   // Peak weekday by active time — byWeekday holds one blankDay bucket per 0–6.
   const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const weekdayNameFor = (idx) => {
+    if (!Number.isInteger(idx) || idx < 0 || idx > 6) return '';
+    if (!locale) return WEEKDAY_NAMES[idx];
+    // 2026-01-04 is a Sunday (weekday index 0) in local time.
+    return formatDate(new Date(2026, 0, 4 + idx), locale, { weekday: 'long' });
+  };
   let peakWd = null;
   for (const [wd, b] of Object.entries(agg.byWeekday || {})) {
     if ((b.activeMs || 0) > 0 && (!peakWd || b.activeMs > peakWd.activeMs)) {
-      peakWd = { name: WEEKDAY_NAMES[Number(wd)] || '', activeMs: b.activeMs };
+      peakWd = { name: weekdayNameFor(Number(wd)), activeMs: b.activeMs };
     }
   }
 
@@ -334,13 +343,13 @@ export function buildVars(state, config, aggregate) {
   const goalWeeklyHoursPct = pctOf(weekHoursNum, goalsCfg.weeklyHours || 0);
   let goalLabel = '', goalHit = 0;
   if ((goalsCfg.dailyHours || 0) > 0) {
-    goalLabel = `${fmtHours(today.activeMs || 0)} / ${goalsCfg.dailyHours}h · ${goalDailyHoursPct}%`;
+    goalLabel = `${fmtHours(today.activeMs || 0, locale)} / ${locale ? formatNumber(goalsCfg.dailyHours, locale) : goalsCfg.dailyHours}h · ${goalDailyHoursPct}%`;
     goalHit = goalDailyHoursPct >= 100 ? 1 : 0;
   } else if ((goalsCfg.dailyPrompts || 0) > 0) {
-    goalLabel = `${today.userMessages || 0} / ${goalsCfg.dailyPrompts} prompts · ${goalDailyPromptsPct}%`;
+    goalLabel = `${locale ? formatNumber(today.userMessages || 0, locale) : (today.userMessages || 0)} / ${locale ? formatNumber(goalsCfg.dailyPrompts, locale) : goalsCfg.dailyPrompts} prompts · ${goalDailyPromptsPct}%`;
     goalHit = goalDailyPromptsPct >= 100 ? 1 : 0;
   } else if ((goalsCfg.weeklyHours || 0) > 0) {
-    goalLabel = `${fmtHours(thisWeek.activeMs || 0)} / ${goalsCfg.weeklyHours}h this week · ${goalWeeklyHoursPct}%`;
+    goalLabel = `${fmtHours(thisWeek.activeMs || 0, locale)} / ${locale ? formatNumber(goalsCfg.weeklyHours, locale) : goalsCfg.weeklyHours}h this week · ${goalWeeklyHoursPct}%`;
     goalHit = goalWeeklyHoursPct >= 100 ? 1 : 0;
   }
 
@@ -354,13 +363,13 @@ export function buildVars(state, config, aggregate) {
   }
   const budgetPct = monthlyBudget > 0 ? Math.round((mtdCost / monthlyBudget) * 100) : 0;
   const budgetWarn = monthlyBudget > 0 && budgetPct >= (budgetCfg.warnAtPct || 80) ? 1 : 0;
-  const budgetLabel = monthlyBudget > 0 ? `${fmtCost(mtdCost)} / ${fmtCost(monthlyBudget)} · ${budgetPct}%` : '';
+  const budgetLabel = monthlyBudget > 0 ? `${fmtCost(mtdCost, locale)} / ${fmtCost(monthlyBudget, locale)} · ${budgetPct}%` : '';
 
   // Weekday name from today's date.
-  const weekdayLabel = WEEKDAY_NAMES[new Date().getDay()];
+  const weekdayLabel = weekdayNameFor(new Date().getDay());
 
   // Earliest activity timestamp today → "started 09:14".
-  const todayStartLabel = today.firstTs ? `started ${fmtHourLocal(today.firstTs)}` : '';
+  const todayStartLabel = today.firstTs ? `started ${fmtHourLocal(today.firstTs, locale)}` : '';
 
   const notificationCount = agg.notifications || 0;
 
@@ -496,16 +505,16 @@ export function buildVars(state, config, aggregate) {
     filesRead,
     // session tokens — defaults are grand total. Use *Real for in+out only.
     tokens: sessionTokens,
-    tokensFmt: fmtNum(sessionTokens),
+    tokensFmt: fmtNum(sessionTokens, locale),
     tokensReal: sessionReal,
-    tokensRealFmt: fmtNum(sessionReal),
-    inputTokens: fmtNum(state.tokens?.input || 0),
-    outputTokens: fmtNum(state.tokens?.output || 0),
-    cacheTokens: fmtNum(sessionCacheRead + sessionCacheWrite),
-    cacheReadTokens: fmtNum(sessionCacheRead),
-    cacheWriteTokens: fmtNum(sessionCacheWrite),
+    tokensRealFmt: fmtNum(sessionReal, locale),
+    inputTokens: fmtNum(state.tokens?.input || 0, locale),
+    outputTokens: fmtNum(state.tokens?.output || 0, locale),
+    cacheTokens: fmtNum(sessionCacheRead + sessionCacheWrite, locale),
+    cacheReadTokens: fmtNum(sessionCacheRead, locale),
+    cacheWriteTokens: fmtNum(sessionCacheWrite, locale),
     duration: fmtDuration(duration),
-    durationHours: fmtHours(duration),
+    durationHours: fmtHours(duration, locale),
     currentTool: state.currentTool || '',
     currentToolPretty,
     currentFile: state.currentFile || '',
@@ -542,12 +551,12 @@ export function buildVars(state, config, aggregate) {
     // Pluralized session labels. tokensLabel is empty when zero so the
     // `· {tokensLabel}` suffix in default templates collapses away —
     // "Bash · · 0 tokens" is not a useful frame.
-    tokensLabel: sessionTokens > 0 ? `${fmtNum(sessionTokens)} tokens` : '',
-    messagesLabel: plural(messages, 'prompt'),
-    toolsLabel: plural(tools, 'tool call'),
-    filesEditedLabel: plural(filesEdited, 'edit'),
-    filesReadLabel: plural(filesRead, 'file read'),
-    filesOpenedLabel: plural(filesOpened, 'file'),
+    tokensLabel: sessionTokens > 0 ? `${fmtNum(sessionTokens, locale)} tokens` : '',
+    messagesLabel: plural(messages, 'prompt', undefined, locale),
+    toolsLabel: plural(tools, 'tool call', undefined, locale),
+    filesEditedLabel: plural(filesEdited, 'edit', undefined, locale),
+    filesReadLabel: plural(filesRead, 'file read', undefined, locale),
+    filesOpenedLabel: plural(filesOpened, 'file', undefined, locale),
 
     // session lifecycle flag (for `requires` gating)
     sessionActive,
@@ -586,26 +595,26 @@ export function buildVars(state, config, aggregate) {
     // concurrent / live
     concurrent,
     concurrentOther,
-    concurrentLabel: plural(concurrent, 'live session'),
-    concurrentOtherLabel: plural(concurrentOther, 'other session'),
+    concurrentLabel: plural(concurrent, 'live session', undefined, locale),
+    concurrentOtherLabel: plural(concurrentOther, 'other session', undefined, locale),
     concurrentListPretty,
 
     // all-time tokens — defaults are grand total incl. cache reads.
     allTokens: allTotal,
-    allTokensFmt: fmtNum(allTotal),
+    allTokensFmt: fmtNum(allTotal, locale),
     allTokensReal: allReal,
-    allTokensRealFmt: fmtNum(allReal),
+    allTokensRealFmt: fmtNum(allReal, locale),
     allBillable,
-    allBillableFmt: fmtNum(allBillable),
-    allInputTokens: fmtNum(agg.inputTokens || 0),
-    allOutputTokens: fmtNum(agg.outputTokens || 0),
-    allCacheTokens: fmtNum(allCache),
-    allCacheReadTokens: fmtNum(allCacheRead),
-    allCacheWriteTokens: fmtNum(allCacheWrite),
+    allBillableFmt: fmtNum(allBillable, locale),
+    allInputTokens: fmtNum(agg.inputTokens || 0, locale),
+    allOutputTokens: fmtNum(agg.outputTokens || 0, locale),
+    allCacheTokens: fmtNum(allCache, locale),
+    allCacheReadTokens: fmtNum(allCacheRead, locale),
+    allCacheWriteTokens: fmtNum(allCacheWrite, locale),
     // Fresh (input+output) vs cache breakdown — clarifies the lumped total so
     // "X tokens" isn't mistaken for billable spend (most of it is cheap cache).
     allFreshTokens: allReal,
-    allFreshTokensFmt: fmtNum(allReal),
+    allFreshTokensFmt: fmtNum(allReal, locale),
     allCachePct: allTotal > 0 ? Math.round((allCache / allTotal) * 100) : 0,
     allCachePctLabel: allTotal > 0 ? `${Math.round((allCache / allTotal) * 100)}% from cache` : '',
     // Model split (v0.9) — top model by spend + a compact share label.
@@ -616,32 +625,32 @@ export function buildVars(state, config, aggregate) {
       ? `${humanModel(topModelEntry.model)} · ${Math.round(topModelEntry.costPct * 100)}% of spend`
       : '',
     modelSplitLabel,
-    allHours: fmtHours(agg.activeMs || 0),
-    allWallHours: fmtHours(agg.wallMs || 0),
+    allHours: fmtHours(agg.activeMs || 0, locale),
+    allWallHours: fmtHours(agg.wallMs || 0, locale),
     allMessages: agg.userMessages || 0,
-    allMessagesFmt: fmtNum(agg.userMessages || 0),
+    allMessagesFmt: fmtNum(agg.userMessages || 0, locale),
     allTools: agg.toolCalls || 0,
-    allToolsFmt: fmtNum(agg.toolCalls || 0),
+    allToolsFmt: fmtNum(agg.toolCalls || 0, locale),
     allSessions: agg.sessions || 0,
-    allSessionsLabel: plural(agg.sessions || 0, 'session'),
+    allSessionsLabel: plural(agg.sessions || 0, 'session', undefined, locale),
     allSubagentRuns: agg.subagentRuns || 0,
     allFiles: agg.uniqueFiles || 0,
-    allFilesFmt: fmtNum(agg.uniqueFiles || 0),
+    allFilesFmt: fmtNum(agg.uniqueFiles || 0, locale),
 
     // today
     todayActiveMs: today.activeMs || 0,
-    todayHours: fmtHours(today.activeMs || 0),
+    todayHours: fmtHours(today.activeMs || 0, locale),
     todayPrompts: today.userMessages || 0,
-    todayPromptsLabel: plural(today.userMessages || 0, 'prompt'),
+    todayPromptsLabel: plural(today.userMessages || 0, 'prompt', undefined, locale),
     todayTools: today.toolCalls || 0,
-    todayToolsFmt: fmtNum(today.toolCalls || 0),
-    todayToolsLabel: plural(today.toolCalls || 0, 'tool call'),
+    todayToolsFmt: fmtNum(today.toolCalls || 0, locale),
+    todayToolsLabel: plural(today.toolCalls || 0, 'tool call', undefined, locale),
     // today tokens — default is grand total incl. cache.
     todayTokens: todayTokensSum,
-    todayTokensFmt: fmtNum(todayTokensSum),
+    todayTokensFmt: fmtNum(todayTokensSum, locale),
     todayTokensReal: todayReal,
-    todayTokensRealFmt: fmtNum(todayReal),
-    todayCacheTokensFmt: fmtNum(todayCache),
+    todayTokensRealFmt: fmtNum(todayReal, locale),
+    todayCacheTokensFmt: fmtNum(todayCache, locale),
     todaySessions: today.sessions || 0,
 
     // streak / lifetime
@@ -652,36 +661,41 @@ export function buildVars(state, config, aggregate) {
     daysSinceFirstLabel: agg.daysSinceFirst ? `Day ${agg.daysSinceFirst}` : '',
 
     // best day
-    bestDayDate: bestDay?.day || '',
-    bestDayHours: bestDay ? fmtHours(bestDay.activeMs || 0) : '0h',
+    bestDayDate: (() => {
+      if (!bestDay?.day) return '';
+      if (!locale) return bestDay.day;
+      const m = String(bestDay.day).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      return m ? formatDate(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])), locale) : bestDay.day;
+    })(),
+    bestDayHours: bestDay ? fmtHours(bestDay.activeMs || 0, locale) : (locale ? `${formatNumber(0, locale)}h` : '0h'),
     bestDayPrompts: bestDay?.userMessages || 0,
     bestDayTokensFmt: bestDay
-      ? fmtNum((bestDay.inputTokens || 0) + (bestDay.outputTokens || 0) + (bestDay.cacheReadTokens || 0) + (bestDay.cacheWriteTokens || 0))
-      : '0',
+      ? fmtNum((bestDay.inputTokens || 0) + (bestDay.outputTokens || 0) + (bestDay.cacheReadTokens || 0) + (bestDay.cacheWriteTokens || 0), locale)
+      : (locale ? formatNumber(0, locale) : '0'),
 
     // This week
     weekActiveMs: thisWeek.activeMs || 0,
-    weekHours: fmtHours(thisWeek.activeMs || 0),
+    weekHours: fmtHours(thisWeek.activeMs || 0, locale),
     weekPrompts: thisWeek.userMessages || 0,
-    weekPromptsLabel: plural(thisWeek.userMessages || 0, 'prompt'),
+    weekPromptsLabel: plural(thisWeek.userMessages || 0, 'prompt', undefined, locale),
     weekTools: thisWeek.toolCalls || 0,
-    weekToolsFmt: fmtNum(thisWeek.toolCalls || 0),
-    weekToolsLabel: plural(thisWeek.toolCalls || 0, 'tool call'),
+    weekToolsFmt: fmtNum(thisWeek.toolCalls || 0, locale),
+    weekToolsLabel: plural(thisWeek.toolCalls || 0, 'tool call', undefined, locale),
     weekTokens: weekTokensSum,
-    weekTokensFmt: fmtNum(weekTokensSum),
+    weekTokensFmt: fmtNum(weekTokensSum, locale),
     weekSessions: thisWeek.sessions || 0,
-    weekSessionsLabel: plural(thisWeek.sessions || 0, 'session'),
+    weekSessionsLabel: plural(thisWeek.sessions || 0, 'session', undefined, locale),
 
     // Peak hour-of-day
     peakHourNum: peak?.hour ?? null,
     peakHour: peak ? fmtHour(peak.hour) : '',
-    peakHourHours: peak ? fmtHours(peak.activeMs || 0) : '0h',
-    peakHourActiveLabel: peak ? `${fmtHours(peak.activeMs || 0)} there` : '',
+    peakHourHours: peak ? fmtHours(peak.activeMs || 0, locale) : (locale ? `${formatNumber(0, locale)}h` : '0h'),
+    peakHourActiveLabel: peak ? `${fmtHours(peak.activeMs || 0, locale)} there` : '',
 
     // File hotspots
     topEditedFile: hotspot ? basename(hotspot.path) : '',
     topEditedCount: hotspot?.count || 0,
-    topEditedCountLabel: hotspot ? plural(hotspot.count, 'edit') : '0 edits',
+    topEditedCountLabel: hotspot ? plural(hotspot.count, 'edit', undefined, locale) : (locale ? `${formatNumber(0, locale)} edits` : '0 edits'),
     // Hotspot aging — how long since the top file was last touched.
     topEditedDaysAgo: hotspot && hotspot.daysSinceLastEdit != null ? hotspot.daysSinceLastEdit : null,
     topEditedAgeLabel: !hotspot || hotspot.daysSinceLastEdit == null ? ''
@@ -690,10 +704,10 @@ export function buildVars(state, config, aggregate) {
       : `${hotspot.daysSinceLastEdit}d since last edit`,
 
     // Per-project (current cwd's project)
-    projectHours: projectStats ? fmtHours(projectStats.activeMs || 0) : '0h',
+    projectHours: projectStats ? fmtHours(projectStats.activeMs || 0, locale) : (locale ? `${formatNumber(0, locale)}h` : '0h'),
     projectActiveMs: projectStats?.activeMs || 0,
     projectPrompts: projectStats?.userMessages || 0,
-    projectPromptsLabel: projectStats ? plural(projectStats.userMessages || 0, 'prompt') : '',
+    projectPromptsLabel: projectStats ? plural(projectStats.userMessages || 0, 'prompt', undefined, locale) : '',
     projectTools: projectStats?.toolCalls || 0,
     projectSessions: projectStats?.sessions || 0,
     projectSessionLabel: projectStats ? `Session #${projectStats.sessions}` : '',
@@ -706,65 +720,65 @@ export function buildVars(state, config, aggregate) {
 
     // ── Code churn ───────────────────────────────────────────────
     linesAdded: allLinesAdded,
-    linesAddedFmt: fmtNum(allLinesAdded),
+    linesAddedFmt: fmtNum(allLinesAdded, locale),
     linesRemoved: allLinesRemoved,
-    linesRemovedFmt: fmtNum(allLinesRemoved),
+    linesRemovedFmt: fmtNum(allLinesRemoved, locale),
     linesNet: allLinesNet,
-    linesNetFmt: fmtLinesNet(allLinesNet),
+    linesNetFmt: fmtLinesNet(allLinesNet, locale),
     todayLinesAdded,
-    todayLinesAddedFmt: fmtNum(todayLinesAdded),
+    todayLinesAddedFmt: fmtNum(todayLinesAdded, locale),
     todayLinesRemoved,
-    todayLinesRemovedFmt: fmtNum(todayLinesRemoved),
+    todayLinesRemovedFmt: fmtNum(todayLinesRemoved, locale),
     todayLinesNet,
-    todayLinesNetFmt: fmtLinesNet(todayLinesNet),
+    todayLinesNetFmt: fmtLinesNet(todayLinesNet, locale),
     weekLinesAdded,
-    weekLinesAddedFmt: fmtNum(weekLinesAdded),
+    weekLinesAddedFmt: fmtNum(weekLinesAdded, locale),
     weekLinesNet,
-    weekLinesNetFmt: fmtLinesNet(weekLinesNet),
+    weekLinesNetFmt: fmtLinesNet(weekLinesNet, locale),
     allLinesAdded,
-    allLinesAddedFmt: fmtNum(allLinesAdded),
+    allLinesAddedFmt: fmtNum(allLinesAdded, locale),
     allLinesNet,
-    allLinesNetFmt: fmtLinesNet(allLinesNet),
+    allLinesNetFmt: fmtLinesNet(allLinesNet, locale),
 
     // ── Languages ────────────────────────────────────────────────
     topLanguage: topLang ? topLang[0] : '',
     topLanguageEdits: topLang ? (topLang[1].edits || 0) : 0,
-    topLanguageEditsFmt: topLang ? fmtNum(topLang[1].edits || 0) : '0',
+    topLanguageEditsFmt: topLang ? fmtNum(topLang[1].edits || 0, locale) : (locale ? formatNumber(0, locale) : '0'),
     languagesLabel,
 
     // ── Bash commands ────────────────────────────────────────────
     topBashCmd: topBash ? topBash.k : '',
     topBashCmdCount: topBash ? topBash.v : 0,
-    topBashCmdLabel: topBash ? `${topBash.k} × ${fmtNum(topBash.v)}` : '',
+    topBashCmdLabel: topBash ? `${topBash.k} × ${fmtNum(topBash.v, locale)}` : '',
 
     // ── WebFetch domains ────────────────────────────────────────
     topDomain: topDomain ? topDomain.k : '',
     topDomainCount: topDomain ? topDomain.v : 0,
-    topDomainLabel: topDomain ? `${topDomain.k} × ${fmtNum(topDomain.v)}` : '',
+    topDomainLabel: topDomain ? `${topDomain.k} × ${fmtNum(topDomain.v, locale)}` : '',
 
     // ── Subagents ───────────────────────────────────────────────
     topSubagent: topSubagent ? topSubagent.k : '',
     topSubagentCount: topSubagent ? topSubagent.v : 0,
-    subagentLabel: topSubagent ? `${topSubagent.k} × ${fmtNum(topSubagent.v)}` : '',
+    subagentLabel: topSubagent ? `${topSubagent.k} × ${fmtNum(topSubagent.v, locale)}` : '',
 
     // ── Tool surface split ──────────────────────────────────────
     mcpToolCalls: mcpCalls,
-    mcpToolCallsFmt: fmtNum(mcpCalls),
+    mcpToolCallsFmt: fmtNum(mcpCalls, locale),
     builtinToolCalls: builtinCalls,
-    builtinToolCallsFmt: fmtNum(builtinCalls),
+    builtinToolCallsFmt: fmtNum(builtinCalls, locale),
     mcpToolPercent: mcpPct,
     mcpToolPercentLabel: totalToolCalls ? `${mcpPct}% MCP` : '',
     // Tool mix (v1.2) — the actual top tools, lifetime.
     topTool: topToolEntry ? topToolEntry[0] : '',
     topToolCount: topToolEntry ? topToolEntry[1] : 0,
-    topToolLabel: topToolEntry ? `${topToolEntry[0]} × ${fmtNum(topToolEntry[1])}` : '',
+    topToolLabel: topToolEntry ? `${topToolEntry[0]} × ${fmtNum(topToolEntry[1], locale)}` : '',
     toolMixLabel,
 
     // ── Delegated work / rhythm / context (v1.2) ────────────────
     subagentActiveMs: agg.subagentActiveMs || 0,
-    subagentHours: fmtHours(agg.subagentActiveMs || 0),
+    subagentHours: fmtHours(agg.subagentActiveMs || 0, locale),
     subagentHoursLabel: (agg.subagentActiveMs || 0) > 0
-      ? `${fmtHours(agg.subagentActiveMs)} delegated` : '',
+      ? `${fmtHours(agg.subagentActiveMs, locale)} delegated` : '',
     peakWeekday: peakWd ? peakWd.name : '',
     peakWeekdayLabel: peakWd ? `busiest on ${peakWd.name}s` : '',
     compactions: agg.compactions || 0,
@@ -772,20 +786,20 @@ export function buildVars(state, config, aggregate) {
     compactionsTodayLabel: compactionsToday > 0
       ? `${compactionsToday} context squeeze${compactionsToday === 1 ? '' : 's'} today` : '',
     cacheSavedUsd,
-    cacheSavedFmt: fmtCost(cacheSavedUsd),
-    cacheSavedLabel: cacheSavedUsd >= 1 ? `≈${fmtCost(cacheSavedUsd)} saved by cache` : '',
+    cacheSavedFmt: fmtCost(cacheSavedUsd, locale),
+    cacheSavedLabel: cacheSavedUsd >= 1 ? `≈${fmtCost(cacheSavedUsd, locale)} saved by cache` : '',
 
     // ── Cost ────────────────────────────────────────────────────
     todayCost,
-    todayCostFmt: fmtCost(todayCost),
+    todayCostFmt: fmtCost(todayCost, locale),
     weekCost,
-    weekCostFmt: fmtCost(weekCost),
+    weekCostFmt: fmtCost(weekCost, locale),
     allCost,
-    allCostFmt: fmtCost(allCost),
+    allCostFmt: fmtCost(allCost, locale),
     costEstimate: allCost,
-    costEstimateFmt: fmtCost(allCost),
+    costEstimateFmt: fmtCost(allCost, locale),
     projectCost,
-    projectCostFmt: fmtCost(projectCost),
+    projectCostFmt: fmtCost(projectCost, locale),
 
     // ── Goals & budget (v0.10) ──────────────────────────────────
     goalLabel,
@@ -796,7 +810,7 @@ export function buildVars(state, config, aggregate) {
     budgetLabel,
     budgetPct,
     budgetWarn,
-    budgetMtdFmt: fmtCost(mtdCost),
+    budgetMtdFmt: fmtCost(mtdCost, locale),
 
     // ── Time-of-day / weekday ───────────────────────────────────
     weekdayLabel,
@@ -815,11 +829,11 @@ export function buildVars(state, config, aggregate) {
       ? fmtDuration(Date.now() - state.sessionStart) : '',
     desktopIdleTime: state._desktopMode && state.lastActivity
       ? fmtDuration(Date.now() - state.lastActivity) : '',
-    desktopTodayTime: fmtHours(agg.desktop?.byDay?.[dayKey(Date.now())]?.activeMs || 0),
+    desktopTodayTime: fmtHours(agg.desktop?.byDay?.[dayKey(Date.now())]?.activeMs || 0, locale),
     desktopSessionCount: plural(
-      agg.desktop?.byDay?.[dayKey(Date.now())]?.sessions || 0, 'session'),
-    desktopTotalTime: fmtHours(agg.desktop?.totalActiveMs || 0),
-    desktopAllSessions: fmtNum(agg.desktop?.sessions || 0),
+      agg.desktop?.byDay?.[dayKey(Date.now())]?.sessions || 0, 'session', undefined, locale),
+    desktopTotalTime: fmtHours(agg.desktop?.totalActiveMs || 0, locale),
+    desktopAllSessions: fmtNum(agg.desktop?.sessions || 0, locale),
   };
 }
 
@@ -1107,4 +1121,4 @@ export function framePasses(frame, vars) {
   return true;
 }
 
-export { fmtNum, fmtDuration, fmtHours, fmtToolElapsed, humanModel, humanTool, humanProject, plural };
+export { fmtNum, fmtDuration, fmtHours, fmtToolElapsed, formatNumber, formatDate, humanModel, humanTool, humanProject, plural };

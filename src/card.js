@@ -15,7 +15,7 @@ import { dayKey } from './scanner.js';
 import { fmtCost } from './pricing.js';
 import { rangeToDays, rangeLabel, pickWindow } from './badge.js';
 import { VERSION } from './version.js';
-import { fmtNum, fmtHours, localDateStamp } from './fmt.js';
+import { fmtNum, fmtHours, formatNumber, formatDate, localDateStamp, resolveLocale } from './fmt.js';
 
 const W = 880;
 const H = 540;
@@ -226,7 +226,8 @@ function dotRow(x, y, byDay, range) {
 
 // ── public entry point ─────────────────────────────────────────────────
 
-export function renderCard(aggregate, { range = 'year', generatedAt = new Date() } = {}) {
+export function renderCard(aggregate, { range = 'year', generatedAt = new Date(), locale = null } = {}) {
+  const loc = resolveLocale(locale);
   const r = rollup(aggregate, range);
   const lang = topLanguage(aggregate);
   const file = topFile(aggregate);
@@ -235,9 +236,16 @@ export function renderCard(aggregate, { range = 'year', generatedAt = new Date()
   const streak = aggregate?.streak || 0;
   const longestStreak = aggregate?.longestStreak || 0;
   const linesNet = r.linesAdded - r.linesRemoved;
-  const allTimeHours = ((aggregate?.activeMs || 0) / 3_600_000).toFixed(1);
+  const allTimeHoursNum = Number(((aggregate?.activeMs || 0) / 3_600_000).toFixed(1));
+  const allTimeHours = loc
+    ? formatNumber(allTimeHoursNum, loc, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+    : allTimeHoursNum.toFixed(1);
+  const dateStr = loc ? formatDate(generatedAt, loc) : localDateStamp(generatedAt);
+  const wdLabel = wd && wd.day != null
+    ? (loc ? formatDate(new Date(2026, 0, 4 + wd.day), loc, { weekday: 'short' }) : WEEKDAY[wd.day])
+    : '—';
 
-  const subtitle = `${escapeXml(r.daysActive)} active days / ${escapeXml(rangeLabel(range))} ending ${escapeXml(localDateStamp(generatedAt))}`;
+  const subtitle = `${escapeXml(formatNumber(r.daysActive, loc))} active days / ${escapeXml(rangeLabel(range))} ending ${escapeXml(dateStr)}`;
 
   // Layout grid
   //   Title block          80 →  W-80
@@ -277,18 +285,18 @@ export function renderCard(aggregate, { range = 'year', generatedAt = new Date()
           font-family="Space Grotesk, Inter, system-ui, sans-serif"
           font-size="82" font-weight="800"
           letter-spacing="-3"
-          fill="${PALETTE.rust}">${escapeXml(fmtHours(r.activeMs))}</text>
+          fill="${PALETTE.rust}">${escapeXml(fmtHours(r.activeMs, loc))}</text>
     <text x="22" y="148"
           font-family="JetBrains Mono, ui-monospace, monospace"
           font-size="13"
-          fill="${PALETTE.ink}">${escapeXml(r.daysActive)} days · ${escapeXml(fmtNum(r.sessions || 0))} sessions · streak ${escapeXml(streak)} (best ${escapeXml(longestStreak)})</text>
+          fill="${PALETTE.ink}">${escapeXml(formatNumber(r.daysActive, loc))} days · ${escapeXml(fmtNum(r.sessions || 0, loc))} sessions · streak ${escapeXml(formatNumber(streak, loc))} (best ${escapeXml(formatNumber(longestStreak, loc))})</text>
   </g>
 
   <!-- ── right-column stats (2x2 grid) ── -->
-  ${statBox(470, 130, 170, 82, { label: 'prompts',  value: fmtNum(r.userMessages), accent: PALETTE.ink, tilt: -0.8 })}
-  ${statBox(650, 130, 170, 82, { label: 'tokens',   value: fmtNum(r.tokens),       accent: PALETTE.ink, tilt: 0.6 })}
-  ${statBox(470, 218, 170, 82, { label: 'lines',    value: `${linesNet >= 0 ? '+' : '−'}${fmtNum(Math.abs(linesNet))}`, sub: `${fmtNum(r.linesAdded)} added`, accent: PALETTE.grass, tilt: 0.6 })}
-  ${statBox(650, 218, 170, 82, { label: 'cost',     value: fmtCost(r.cost),        sub: `≈ ${fmtCost(r.cost / Math.max(1, r.daysActive))}/day`, accent: PALETTE.blurple, tilt: -0.5 })}
+  ${statBox(470, 130, 170, 82, { label: 'prompts',  value: fmtNum(r.userMessages, loc), accent: PALETTE.ink, tilt: -0.8 })}
+  ${statBox(650, 130, 170, 82, { label: 'tokens',   value: fmtNum(r.tokens, loc),       accent: PALETTE.ink, tilt: 0.6 })}
+  ${statBox(470, 218, 170, 82, { label: 'lines',    value: `${linesNet >= 0 ? '+' : '−'}${fmtNum(Math.abs(linesNet), loc)}`, sub: `${fmtNum(r.linesAdded, loc)} added`, accent: PALETTE.grass, tilt: 0.6 })}
+  ${statBox(650, 218, 170, 82, { label: 'cost',     value: fmtCost(r.cost, loc),        sub: `≈ ${fmtCost(r.cost / Math.max(1, r.daysActive), loc)}/day`, accent: PALETTE.blurple, tilt: -0.5 })}
 
   <!-- ── activity strip ── -->
   <g>
@@ -311,9 +319,9 @@ export function renderCard(aggregate, { range = 'year', generatedAt = new Date()
 
     <g transform="translate(0 16)">
       <text font-family="JetBrains Mono, ui-monospace, monospace" font-size="13" fill="${PALETTE.ink}">
-        <tspan x="0"  dy="14" fill="${PALETTE.inkMute}">top language</tspan><tspan dx="10" font-weight="700">${escapeXml(lang ? lang.name : '—')}</tspan><tspan dx="6" fill="${PALETTE.inkFaint}">${escapeXml(lang ? `(${fmtNum(lang.edits)} edits)` : '')}</tspan>
-        <tspan x="0"  dy="20" fill="${PALETTE.inkMute}">hotspot file</tspan><tspan dx="14" font-weight="700">${escapeXml(file ? file.name : '—')}</tspan><tspan dx="6" fill="${PALETTE.inkFaint}">${escapeXml(file ? `(× ${fmtNum(file.count)})` : '')}</tspan>
-        <tspan x="0"  dy="20" fill="${PALETTE.inkMute}">peak day</tspan><tspan dx="36" font-weight="700">${escapeXml(wd && wd.day != null ? WEEKDAY[wd.day] : '—')}</tspan><tspan dx="6" fill="${PALETTE.inkFaint}">${escapeXml(wd ? `(${fmtHours(wd.ms)})` : '')}</tspan>
+        <tspan x="0"  dy="14" fill="${PALETTE.inkMute}">top language</tspan><tspan dx="10" font-weight="700">${escapeXml(lang ? lang.name : '—')}</tspan><tspan dx="6" fill="${PALETTE.inkFaint}">${escapeXml(lang ? `(${fmtNum(lang.edits, loc)} edits)` : '')}</tspan>
+        <tspan x="0"  dy="20" fill="${PALETTE.inkMute}">hotspot file</tspan><tspan dx="14" font-weight="700">${escapeXml(file ? file.name : '—')}</tspan><tspan dx="6" fill="${PALETTE.inkFaint}">${escapeXml(file ? `(× ${fmtNum(file.count, loc)})` : '')}</tspan>
+        <tspan x="0"  dy="20" fill="${PALETTE.inkMute}">peak day</tspan><tspan dx="36" font-weight="700">${escapeXml(wdLabel)}</tspan><tspan dx="6" fill="${PALETTE.inkFaint}">${escapeXml(wd ? `(${fmtHours(wd.ms, loc)})` : '')}</tspan>
         <tspan x="0"  dy="20" fill="${PALETTE.inkMute}">peak hour</tspan><tspan dx="30" font-weight="700">${escapeXml(peak || '—')}</tspan>
       </text>
     </g>
@@ -328,6 +336,6 @@ export function renderCard(aggregate, { range = 'year', generatedAt = new Date()
 }
 
 // Top-level convenience matching badge.js shape.
-export function cardSvg({ aggregate, range = 'year' }) {
-  return renderCard(aggregate, { range });
+export function cardSvg({ aggregate, range = 'year', generatedAt, locale = null }) {
+  return renderCard(aggregate, { range, ...(generatedAt !== undefined ? { generatedAt } : {}), locale });
 }

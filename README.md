@@ -276,6 +276,8 @@ Frames have a `requires` field; the daemon skips a frame when any of its require
 
 The full default config is in [`src/default-config.js`](src/default-config.js) — that's the canonical list of every key. Over 200 template variables are available; `claude-rpc vars` is the authoritative list.
 
+Optional top-level `locale` (any BCP-47 tag like `"de-DE"` or `"ja-JP"`, default `null`) formats numbers and dates in presence variables, badges, and cards using built-in `Intl` (invalid or unset tags fall back cleanly to the default compact/ISO formatting). Optional `presence.projectProfiles` overrides frames, `details`/`state`, `byStatus`, or assets per repo name or `*` glob pattern — evaluated strictly after `privacy.js`, so `hidden` and `name-only` repos never leak custom labels.
+
 ## claude code plugin
 
 Prefer to install from inside Claude Code? There's a [plugin](plugin/) for that:

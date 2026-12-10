@@ -3,7 +3,7 @@
 
 import { dayKey } from './scanner.js';
 import { fmtCost } from './pricing.js';
-import { fmtNum, fmtHours as fmtHoursLabel } from './fmt.js';
+import { fmtNum, fmtHours as fmtHoursLabel, formatNumber, resolveLocale } from './fmt.js';
 
 const COLORS = {
   hours:  { left: '#555', right: '#4c1' },     // green
@@ -60,39 +60,40 @@ function rangeLabel(range) {
 export { rangeToDays, rangeLabel, pickWindow };
 
 // Compute label/value pair for the requested metric.
-function valueFor(aggregate, metric, range) {
+function valueFor(aggregate, metric, range, locale = null) {
   const a = aggregate || {};
   const window = pickWindow(a.byDay, range);
   const rl = rangeLabel(range);
+  const loc = resolveLocale(locale);
 
   switch (metric) {
     case 'hours': {
       const ms = window.reduce((s, [, d]) => s + (d.activeMs || 0), 0);
-      return { label: `claude · ${rl}`, value: fmtHoursLabel(ms) };
+      return { label: `claude · ${rl}`, value: fmtHoursLabel(ms, loc) };
     }
     case 'streak': {
-      return { label: 'streak', value: `${a.streak || 0} days` };
+      return { label: 'streak', value: `${formatNumber(a.streak || 0, loc)} days` };
     }
     case 'cost': {
       const cost = window.reduce((s, [, d]) => s + (d.cost || 0), 0);
-      return { label: `claude cost · ${rl}`, value: fmtCost(cost) };
+      return { label: `claude cost · ${rl}`, value: fmtCost(cost, loc) };
     }
     case 'lines': {
       const lines = window.reduce((s, [, d]) => s + (d.linesAdded || 0), 0);
-      return { label: `lines · ${rl}`, value: fmtNum(lines) };
+      return { label: `lines · ${rl}`, value: fmtNum(lines, loc) };
     }
     case 'prompts': {
       const p = window.reduce((s, [, d]) => s + (d.userMessages || 0), 0);
-      return { label: `prompts · ${rl}`, value: fmtNum(p) };
+      return { label: `prompts · ${rl}`, value: fmtNum(p, loc) };
     }
     case 'tokens': {
       const t = window.reduce((s, [, d]) =>
         s + (d.inputTokens || 0) + (d.outputTokens || 0)
         + (d.cacheReadTokens || 0) + (d.cacheWriteTokens || 0), 0);
-      return { label: `tokens · ${rl}`, value: fmtNum(t) };
+      return { label: `tokens · ${rl}`, value: fmtNum(t, loc) };
     }
     case 'files': {
-      return { label: 'files touched', value: fmtNum(a.uniqueFiles || 0) };
+      return { label: 'files touched', value: fmtNum(a.uniqueFiles || 0, loc) };
     }
     default:
       return { label: metric, value: '—' };
@@ -149,8 +150,8 @@ export function renderBadge({ label, value, color }) {
 }
 
 // Top-level convenience: aggregate + flags → SVG string.
-export function badgeSvg({ aggregate, metric = 'hours', range = '7d', label, color }) {
-  const v = valueFor(aggregate, metric, range);
+export function badgeSvg({ aggregate, metric = 'hours', range = '7d', label, color, locale = null }) {
+  const v = valueFor(aggregate, metric, range, locale);
   const finalLabel = label ?? v.label;
   const finalColor = color ?? COLORS[metric] ?? COLORS.hours;
   return renderBadge({ label: finalLabel, value: v.value, color: finalColor });

@@ -5,7 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import { renameSyncRetry } from './atomic-rename.js';
 import { Client, isBridgeUser } from './discord-ipc.js';
 import { readState, sweepStaleStateTmp, listSessionStates, sweepStaleSessionStates } from './state.js';
-import { makeRotationCursor, pickFrames, selectFrame, resolveFrameVariant, resolveLargeImageKey, shouldShowGithubButton, pickActiveSession, throttleDecision } from './presence.js';
+import { makeRotationCursor, pickFrames, selectFrame, resolveFrameVariant, resolveLargeImageKey, resolveProjectProfile, shouldShowGithubButton, pickActiveSession, throttleDecision } from './presence.js';
 import { buildVars, fillTemplate, framePasses, applyIdle, applyShipped, applyTrigger } from './format.js';
 import { scan, readAggregate, writeAggregate, findLiveSessions, readSessionTokens, readSessionModel } from './scanner.js';
 import { detectClaudeProcess } from './claude-proc.js';
@@ -340,7 +340,9 @@ function buildActivity(opts = {}) {
   // buildVars stays pure. Stale/missing cache → null → usage frames vanish.
   state.usage = readUsageCache();
   const vars = buildVars(state, config, opts.aggregate || aggregate);
-  const p = config.presence || {};
+  const basePresence = config.presence || {};
+  const profileProject = state._privacy?.visibility === 'hidden' ? '' : (vars.cwd ? vars.project : '');
+  const p = resolveProjectProfile(basePresence, profileProject, state._privacy);
 
   // Pick the active set of frames + any status-level largeImageText override.
   // Reset the rotation cursor when status changes so a 7-frame idle rotation

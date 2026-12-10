@@ -1,4 +1,8 @@
 {
   "_comment": "Two lines is enough. Defaults for everything else are baked into the binary (see src/default-config.js). Override any key here and it deep-merges over the shipped defaults — no need to copy the full shape.",
-  "clientId": "1506443909406920948"
+  "clientId": "1506443909406920948",
+  "locale": null,
+  "presence": {
+    "projectProfiles": {}
+  }
 }

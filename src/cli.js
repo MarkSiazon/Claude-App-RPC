@@ -1037,13 +1037,14 @@ async function doRecap(argv) {
 
 function parseBadgeArgs(argv) {
   argv = splitEqArgs(argv);
-  const out = { metric: 'hours', range: '7d', out: '', gist: false };
+  const out = { metric: 'hours', range: '7d', out: '', gist: false, locale: undefined };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--metric' || a === '-m') out.metric = takeValue(argv[++i], '--metric');
     else if (a === '--range' || a === '-r') out.range = takeValue(argv[++i], '--range');
     else if (a === '--out' || a === '-o') out.out = takeValue(argv[++i], '--out');
     else if (a === '--label' || a === '-l') out.label = takeValue(argv[++i], '--label');
+    else if (a === '--locale') out.locale = takeValue(argv[++i], '--locale');
     else if (a === '--gist') out.gist = true;
   }
   return out;
@@ -1055,7 +1056,8 @@ async function doBadge(argv) {
   if (!aggregate) {
     fail('no aggregate yet — nothing to render', { hint: 'run `claude-rpc scan` first', code: EX_BAD_STATE });
   }
-  const svg = badgeSvg({ aggregate, metric: opts.metric, range: opts.range, label: opts.label });
+  const locale = opts.locale ?? loadConfig().locale;
+  const svg = badgeSvg({ aggregate, metric: opts.metric, range: opts.range, label: opts.label, locale });
   if (opts.gist) {
     await publishBadgeToGist(svg, opts);
     return;
@@ -1129,11 +1131,12 @@ async function publishBadgeToGist(svg, opts, kind = 'badge') {
 // screenshot or convert to PNG offline if needed.
 function parseCardArgs(argv) {
   argv = splitEqArgs(argv);
-  const out = { range: 'year', out: '' };
+  const out = { range: 'year', out: '', locale: undefined };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--range' || a === '-r') out.range = takeValue(argv[++i], '--range');
     else if (a === '--out' || a === '-o') out.out = takeValue(argv[++i], '--out');
+    else if (a === '--locale') out.locale = takeValue(argv[++i], '--locale');
   }
   return out;
 }
@@ -1145,7 +1148,8 @@ async function doCard(argv) {
     fail('no aggregate yet — nothing to render', { hint: 'run `claude-rpc scan` first', code: EX_BAD_STATE });
   }
   const { renderCard } = await import('./card.js');
-  const svg = renderCard(aggregate, { range: opts.range });
+  const locale = opts.locale ?? loadConfig().locale;
+  const svg = renderCard(aggregate, { range: opts.range, locale });
   if (opts.out) {
     writeFileSync(opts.out, svg);
     console.log(`  ${c.green}✓${c.reset}  wrote ${c.cyan}${opts.out}${c.reset}  ${c.dim}(${svg.length} bytes)${c.reset}`);

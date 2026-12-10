@@ -12,6 +12,7 @@ The build-out phase is done; the surface area is stable enough to commit to it (
 - **Stats** — incremental scanner over every Claude Code transcript; web dashboard (`serve`, SSE-live) + terminal TUI; SVG cards/badges/posters/calendar; year-in-review (`wrapped`); subscription-usage readout (`usage`, the same numbers `/usage` shows).
 - **Web layer** — a Cloudflare Worker holding anonymous global totals (opt-out) and an opt-in leaderboard with GitHub-verified profiles, squads (private weekly mini-boards), and machine linking. Live per-user **badge and card image endpoints** (`/badge/<handle>.svg`, `/card/<handle>.svg`) render straight into a README — no `gh`, no gist, paste once. Full HTTP reference in [`docs/WORKER-API.md`](docs/WORKER-API.md).
 - **Integrations** — a [Claude Code plugin](plugin/) (a thin `SessionStart` bootstrapper, zero model-context cost) and an [MCP server](src/mcp.js) (`claude-rpc mcp`) that exposes your own stats as tools you can ask Claude about mid-session.
+- **Per-project profiles & localization** — `presence.projectProfiles` overrides frames/assets/details per repo or `*` glob strictly after `privacy.js` redaction; optional `locale` formats numbers and dates via built-in `Intl` (default `null` preserves compact/ISO output).
 - **Trust posture** — zero runtime dependencies, CI Actions pinned to SHAs, npm provenance on every release, a [`SECURITY.md`](SECURITY.md) that documents every sensitive behavior, and a security pass over the dashboard, local server, and worker.
 - **Onboarding** — `setup` test-fires a real hook end-to-end, `doctor` diagnoses every known failure mode, `profile status` shows the whole checklist in one place.
 
@@ -31,8 +32,6 @@ With that caveat, the likely candidates:
 Ideas that have come up and survived, but don't justify the complexity yet:
 
 - Richer year-in-review (more slides, comparisons across years once there *are* multiple years of data).
-- Per-project presence profiles — different frames/assets per repo, beyond the current privacy toggles.
-- Localized number/date formatting in cards and dashboards.
 
 ## never
 
