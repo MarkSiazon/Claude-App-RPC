@@ -4,6 +4,8 @@
 // imported under test (it connects IPC and writes a PID file at module load),
 // so this is where that logic lives and gets covered.
 
+import { mergeConfig } from './config.js';
+
 // A rotation cursor. The daemon owns one instance; selectFrame reads + advances
 // it across ticks. Kept as plain mutable state (not a closure) so it can be
 // constructed fresh in a test.
@@ -163,10 +165,14 @@ export function throttleDecision({ hash, lastSentHash, lastSentAt, now, gapMs, f
 }
 
 // Large-image key precedence (returns the TEMPLATE string; the caller fills it):
-//   1. statusAssets[status]          per-status art ("working" gif, etc.)
-//   2. modelAssets[fable|opus|sonnet|haiku|default]   per-model art, never stale
-//   3. p.largeImageKey               global fallback
+//   1. p.statusAssets[status]        per-project per-status art override
+//   2. p._profileLargeImageKey       per-project largeImageKey override
+//   3. statusAssets[status]          per-status art ("working" gif, etc.)
+//   4. modelAssets[fable|opus|sonnet|haiku|default]   per-model art, never stale
+//   5. p.largeImageKey               global fallback
 export function resolveLargeImageKey(config, p, status, model) {
+  if (p.statusAssets && p.statusAssets[status]) return p.statusAssets[status];
+  if (p._profileLargeImageKey && status !== 'stale') return p._profileLargeImageKey;
   if (config.statusAssets && config.statusAssets[status]) return config.statusAssets[status];
   if (config.modelAssets && model && status !== 'stale') {
     const m = String(model).toLowerCase();
@@ -179,6 +185,139 @@ export function resolveLargeImageKey(config, p, status, model) {
     if (pick) return pick;
   }
   return p.largeImageKey || null;
+}
+
+function isPrivacyRestricted(privacyVerdict) {
+  if (!privacyVerdict) return false;
+  if (typeof privacyVerdict === 'string') return privacyVerdict !== 'public';
+  if (typeof privacyVerdict !== 'object') return true;
+  if (privacyVerdict.private === true || privacyVerdict.redacted === true) return true;
+  if (
+    privacyVerdict.visibility !== undefined &&
+    privacyVerdict.visibility !== null &&
+    privacyVerdict.visibility !== 'public'
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function escapeRe(s) {
+  return s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchesGlob(name, pattern) {
+  if (!pattern.includes('*')) return false;
+  const re = new RegExp('^' + pattern.split('*').map(escapeRe).join('.*') + '$', 'i');
+  return re.test(name);
+}
+
+function matchProjectProfile(profiles, name) {
+  let ciExact = null;
+  let bestGlob = null;
+  const lower = name.toLowerCase();
+
+  for (const [pattern, profile] of Object.entries(profiles)) {
+    if (!pattern || !profile || typeof profile !== 'object' || Array.isArray(profile)) continue;
+    if (profile.enabled === false) continue;
+
+    if (!pattern.includes('*')) {
+      if (pattern === name) return profile;
+      if (!ciExact && pattern.toLowerCase() === lower) ciExact = profile;
+      continue;
+    }
+
+    if (matchesGlob(name, pattern)) {
+      const literalLen = pattern.replace(/\*/g, '').length;
+      const starCount = pattern.length - literalLen;
+      if (
+        !bestGlob ||
+        literalLen > bestGlob.literalLen ||
+        (literalLen === bestGlob.literalLen && starCount < bestGlob.starCount)
+      ) {
+        bestGlob = { profile, literalLen, starCount };
+      }
+    }
+  }
+  return ciExact || bestGlob?.profile || null;
+}
+
+/**
+ * Resolve per-project presence overrides (`presence.projectProfiles`) for a
+ * project name after privacy checks. Returns `presenceConfig` untouched
+ * whenever the project is private/redacted or unmatched.
+ */
+export function resolveProjectProfile(presenceConfig, projectName, privacyVerdict) {
+  if (!presenceConfig || typeof presenceConfig !== 'object' || Array.isArray(presenceConfig)) {
+    return presenceConfig;
+  }
+  if (isPrivacyRestricted(privacyVerdict)) {
+    return presenceConfig;
+  }
+  const name = typeof projectName === 'string' ? projectName.trim() : '';
+  if (!name) return presenceConfig;
+
+  const profiles = presenceConfig.projectProfiles;
+  if (!profiles || typeof profiles !== 'object' || Array.isArray(profiles)) {
+    return presenceConfig;
+  }
+
+  const matched = matchProjectProfile(profiles, name);
+  if (!matched) return presenceConfig;
+
+  const profilePatch = {};
+  const assets =
+    matched.assets && typeof matched.assets === 'object' && !Array.isArray(matched.assets)
+      ? matched.assets
+      : null;
+
+  if (assets) {
+    for (const k of ['largeImageKey', 'largeImageText', 'smallImageKey', 'smallImageText', 'statusAssets']) {
+      if (assets[k] !== undefined) profilePatch[k] = assets[k];
+    }
+  }
+  for (const k of [
+    'details',
+    'state',
+    'largeImageKey',
+    'largeImageText',
+    'smallImageKey',
+    'smallImageText',
+    'githubButton',
+    'buttons',
+    'statusAssets',
+  ]) {
+    if (matched[k] !== undefined) profilePatch[k] = matched[k];
+  }
+  if (matched.byStatus && typeof matched.byStatus === 'object' && !Array.isArray(matched.byStatus)) {
+    profilePatch.byStatus = matched.byStatus;
+  }
+
+  const customFrames = Array.isArray(matched.frames)
+    ? matched.frames
+    : Array.isArray(matched.rotation)
+      ? matched.rotation
+      : null;
+  if (customFrames) profilePatch.rotation = customFrames;
+
+  const merged = mergeConfig(presenceConfig, profilePatch);
+
+  if (profilePatch.largeImageKey) {
+    merged._profileLargeImageKey = profilePatch.largeImageKey;
+  }
+
+  if (customFrames && !profilePatch.byStatus) {
+    delete merged.byStatus;
+  } else if (!profilePatch.byStatus && merged.byStatus && typeof merged.byStatus === 'object') {
+    for (const sb of Object.values(merged.byStatus)) {
+      if (!sb || typeof sb !== 'object') continue;
+      if (profilePatch.details !== undefined) sb.details = profilePatch.details;
+      if (profilePatch.state !== undefined) sb.state = profilePatch.state;
+      if (profilePatch.largeImageText !== undefined) sb.largeImageText = profilePatch.largeImageText;
+    }
+  }
+
+  return merged;
 }
 
 // Apply optional per-frame `idle` variant overrides when rendering under

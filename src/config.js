@@ -56,6 +56,21 @@ export function mergeConfig(base, over) {
   return out;
 }
 
+function normalizeLoadedConfig(cfg) {
+  if (!isPlainObject(cfg)) return cfg;
+  if (typeof cfg.locale !== 'string' || !cfg.locale.trim()) {
+    cfg.locale = null;
+  } else {
+    cfg.locale = cfg.locale.trim();
+  }
+  if (!isPlainObject(cfg.presence)) {
+    cfg.presence = structuredClone(DEFAULT_CONFIG.presence);
+  } else if (!isPlainObject(cfg.presence.projectProfiles)) {
+    cfg.presence.projectProfiles = {};
+  }
+  return cfg;
+}
+
 // Read + merge. `onError(message)` is called when the user config can't
 // be parsed — caller decides whether to log to stdout, daemon.log, or
 // nothing. Returning the merged-defaults object is the contract: never
@@ -65,25 +80,25 @@ export function mergeConfig(base, over) {
 // `readFileSync(CONFIG_PATH, ...)` boilerplate.
 export function loadConfig({ path = CONFIG_PATH, onError } = {}) {
   if (!existsSync(path)) {
-    return mergeConfig(DEFAULT_CONFIG, {});
+    return normalizeLoadedConfig(mergeConfig(DEFAULT_CONFIG, {}));
   }
   let raw;
   try {
     raw = readFileSync(path, 'utf8');
   } catch (e) {
     if (onError) onError(`config read failed at ${path}: ${e.message} — falling back to defaults`);
-    return mergeConfig(DEFAULT_CONFIG, {});
+    return normalizeLoadedConfig(mergeConfig(DEFAULT_CONFIG, {}));
   }
   let parsed;
   try {
     parsed = JSON.parse(raw);
   } catch (e) {
     if (onError) onError(`config parse failed at ${path}: ${e.message} — falling back to defaults`);
-    return mergeConfig(DEFAULT_CONFIG, {});
+    return normalizeLoadedConfig(mergeConfig(DEFAULT_CONFIG, {}));
   }
   if (!isPlainObject(parsed)) {
     if (onError) onError(`config at ${path} is not an object — falling back to defaults`);
-    return mergeConfig(DEFAULT_CONFIG, {});
+    return normalizeLoadedConfig(mergeConfig(DEFAULT_CONFIG, {}));
   }
-  return mergeConfig(DEFAULT_CONFIG, parsed);
+  return normalizeLoadedConfig(mergeConfig(DEFAULT_CONFIG, parsed));
 }

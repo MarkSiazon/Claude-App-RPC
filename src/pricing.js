@@ -1,3 +1,5 @@
+import { resolveLocale } from './fmt.js';
+
 // Approximate Anthropic API pricing per million tokens, in USD.
 // Numbers here are public list prices and change over time — they are NOT
 // what your Claude Code subscription actually charges. Treat the resulting
@@ -90,7 +92,17 @@ export function costFor({ model, usage }) {
 
 // Round to two decimal places for display, but keep sub-cent precision when
 // the value is small enough that the rounded form would be "$0.00".
-export function fmtCost(usd) {
+export function fmtCost(usd, locale = null) {
+  const loc = resolveLocale(locale);
+  if (loc) {
+    try {
+      if (!usd) return new Intl.NumberFormat(loc, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(0);
+      if (usd < 0.01) return new Intl.NumberFormat(loc, { style: 'currency', currency: 'USD', minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(usd);
+      if (usd < 100) return new Intl.NumberFormat(loc, { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(usd);
+      if (usd < 1000) return new Intl.NumberFormat(loc, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(Math.round(usd));
+      return new Intl.NumberFormat(loc, { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: usd < 10_000 ? 2 : 1 }).format(usd);
+    } catch { /* fall through to default formatting */ }
+  }
   if (!usd) return '$0';
   if (usd < 0.01) return `$${usd.toFixed(4)}`;
   if (usd < 1) return `$${usd.toFixed(2)}`;

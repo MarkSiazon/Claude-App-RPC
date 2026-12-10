@@ -16,6 +16,7 @@ import {
   getFramesPayload,
   previewFrames,
   saveFramesConfig,
+  loadConfig,
 } from './api.js';
 
 export const JSON_HEADERS = {
@@ -51,11 +52,13 @@ ROUTES.set('GET /api/insights', (req, res, { query }) => {
 
 ROUTES.set('GET /api/badge.svg', (req, res, { query }) => {
   const agg = readAggregate();
+  const locale = query.locale ?? loadConfig().locale;
   const svg = badgeSvg({
     aggregate: agg,
     metric: query.metric || 'hours',
     range: query.range || '7d',
     label: query.label,
+    locale,
   });
   res.writeHead(200, {
     'content-type': 'image/svg+xml; charset=utf-8',
@@ -90,7 +93,8 @@ ROUTES.set('GET /api/export.csv', (req, res) => {
 // Poster-style card. `?range=year|month|week|all` (default year).
 ROUTES.set('GET /api/card.svg', (req, res, { query }) => {
   const agg = readAggregate();
-  const svg = renderCard(agg, { range: query.range || 'year' });
+  const locale = query.locale ?? loadConfig().locale;
+  const svg = renderCard(agg, { range: query.range || 'year', locale });
   res.writeHead(200, {
     'content-type': 'image/svg+xml; charset=utf-8',
     'cache-control': 'max-age=60, public',

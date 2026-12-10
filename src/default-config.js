@@ -12,6 +12,10 @@
 export const DEFAULT_CONFIG = {
   clientId: "1506443909406920948",
   appName: "Claude Code",
+  // Optional BCP-47 locale tag (e.g. "en-US", "de-DE", "ja-JP") for localized
+  // number and date formatting in presence vars, badges, and cards. null
+  // preserves the default compact/ISO formatting.
+  locale: null,
   updateIntervalMs: 4000,
   rotationIntervalMs: 12000,
   // Self-heal: the SessionStart hook (re)starts the daemon whenever it isn't
@@ -299,6 +303,11 @@ export const DEFAULT_CONFIG = {
       // prepends a "View on GitHub →" button, so both can show.)
       { label: "Get claude-rpc →", url: "https://claude-rpc.com/?ref=discord" },
     ],
+
+    // Optional per-project presence overrides keyed by repo/project name or
+    // simple `*` glob pattern (e.g. "work-*"). Evaluated strictly AFTER
+    // privacy redaction, so hidden/name-only repos never leak custom labels.
+    projectProfiles: {},
   },
   statusIcons: {
     working:        "working",
