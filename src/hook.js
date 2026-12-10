@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import './safe-stdio.js';
-import { readFileSync, appendFileSync, existsSync, mkdirSync, statSync, renameSync } from 'node:fs';
+import { readSync, writeSync, appendFileSync, existsSync, mkdirSync, statSync, renameSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { updateState, resetState, pushUnique, shortFile } from './state.js';
 import { detectLastCommitSubject, detectGitBranch } from './git.js';
@@ -27,12 +27,30 @@ function appendEvent(entry) {
   } catch { /* best-effort log: hooks must never fail because of an unwritable events.jsonl */ }
 }
 
+// One JSON line is the whole payload. Stop at the newline (or at EOF).
+// Reading until EOF deadlocks: Grok keeps stdin open until this process
+// exits, and kills the hook at 5000ms when that exit never comes.
+const STDIN_MAX_BYTES = 1024 * 1024;
+
 function readStdin() {
-  try {
-    return readFileSync(0, 'utf8');
-  } catch {
-    return '';
+  if (process.stdin.isTTY) return '';
+  const chunks = [];
+  const buf = Buffer.alloc(64 * 1024);
+  let total = 0;
+  while (total < STDIN_MAX_BYTES) {
+    let n;
+    try {
+      n = readSync(0, buf, 0, Math.min(buf.length, STDIN_MAX_BYTES - total), null);
+    } catch {
+      break;
+    }
+    if (n <= 0) break;
+    const slice = Buffer.from(buf.subarray(0, n));
+    chunks.push(slice);
+    total += n;
+    if (slice.includes(0x0a)) break;
   }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 function parseInput() {
@@ -270,7 +288,11 @@ export function runHookCli(event) {
     processHookEvent(event, parseInput());
   } catch { /* presence is best-effort; never break the user's turn */ }
   finally {
-    try { process.stdout.write(JSON.stringify({ continue: true })); } catch { /* stdout closed */ }
+    // writeSync flushes before exit. Destroy stdin, then exit: an open
+    // pipe would otherwise keep Node alive until the runner's timeout.
+    try { writeSync(1, '{"continue":true}'); } catch { /* stdout closed */ }
+    try { process.stdin.destroy(); } catch { /* already closed */ }
+    process.exit(0);
   }
 }
 
