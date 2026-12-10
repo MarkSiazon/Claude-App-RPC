@@ -51,11 +51,17 @@ export const DEFAULT_CONFIG = {
   presenceKeepaliveSec: null,
   rescanIntervalSec: 300,
   idleThresholdSec: 60,
+  // Extra grace (seconds) after idleThresholdSec before leaving an active status
+  // for `idle`. 0 preserves immediate transition at idleThresholdSec.
+  idleGraceSec: 0,
   // Time (minutes) of no hook activity AND no live transcripts on disk before
   // the daemon treats Claude Code as "not running". Kept short on purpose:
   // when Claude isn't open, the Discord presence should disappear quickly.
   // The SessionEnd hook short-circuits this — see hook.js + format.applyIdle.
   staleSessionMin: 5,
+  // Extra grace (seconds) before dropping an `idle` card to `stale` when no
+  // live transcripts are visible. 0 keeps the historical immediate clear.
+  staleGraceSec: 0,
   // Closing the terminal kills Claude Code without firing its SessionEnd hook,
   // so the daemon can't tell "closed" from "paused" — it only sees the
   // transcript stop. Default false: clear the card ~90-120s after the

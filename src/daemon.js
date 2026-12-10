@@ -5,7 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import { renameSyncRetry } from './atomic-rename.js';
 import { Client, isBridgeUser } from './discord-ipc.js';
 import { readState, sweepStaleStateTmp, listSessionStates, sweepStaleSessionStates } from './state.js';
-import { makeRotationCursor, pickFrames, selectFrame, resolveLargeImageKey, shouldShowGithubButton, pickActiveSession, throttleDecision } from './presence.js';
+import { makeRotationCursor, pickFrames, selectFrame, resolveFrameVariant, resolveLargeImageKey, shouldShowGithubButton, pickActiveSession, throttleDecision } from './presence.js';
 import { buildVars, fillTemplate, framePasses, applyIdle, applyShipped, applyTrigger } from './format.js';
 import { scan, readAggregate, writeAggregate, findLiveSessions, readSessionTokens, readSessionModel } from './scanner.js';
 import { detectClaudeProcess } from './claude-proc.js';
@@ -355,7 +355,9 @@ function buildActivity(opts = {}) {
   // Select the frame for this tick: filter by `requires`, reset the cursor on a
   // status change (starting on the base frame), advance once per intervalMs.
   const intervalMs = Math.max(5000, config.rotationIntervalMs || 12000);
-  const frame = selectFrame(rawFrames, vars, state.status, rotationCursor, intervalMs, framePasses, Date.now());
+  const now = Date.now();
+  const selectedFrame = selectFrame(rawFrames, vars, state.status, rotationCursor, intervalMs, framePasses, now);
+  const frame = resolveFrameVariant(selectedFrame, state, now);
 
   const activity = {};
   // Forcing `name` overrides whatever Discord has cached for the app's

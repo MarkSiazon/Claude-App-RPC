@@ -180,3 +180,22 @@ export function resolveLargeImageKey(config, p, status, model) {
   }
   return p.largeImageKey || null;
 }
+
+// Apply optional per-frame `idle` variant overrides when rendering under
+// `idle` or `desktopIdle`. Supports an optional `idle.minIdleSec` threshold
+// before switching from the base frame fields to the variant fields.
+export function resolveFrameVariant(frame, state, now = Date.now()) {
+  if (!frame || typeof frame !== 'object') return {};
+  const isIdle = state?.status === 'idle' || state?.status === 'desktopIdle';
+  if (isIdle && frame.idle && typeof frame.idle === 'object' && !Array.isArray(frame.idle)) {
+    const idleAgeMs = state?.lastActivity ? Math.max(0, now - state.lastActivity) : 0;
+    const minMs = Math.max(0, (Number(frame.idle.minIdleSec) || 0) * 1000);
+    if (idleAgeMs >= minMs) {
+      const merged = { ...frame, ...frame.idle };
+      delete merged.idle;
+      delete merged.minIdleSec;
+      return merged;
+    }
+  }
+  return frame;
+}

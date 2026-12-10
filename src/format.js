@@ -396,7 +396,7 @@ export function buildVars(state, config, aggregate) {
     .join(' · ');
 
   // Idle duration for sleeker idle copy.
-  const idleMs = state.status === 'idle' && state.lastActivity
+  const idleMs = (state.status === 'idle' || state.status === 'desktopIdle') && state.lastActivity
     ? Math.max(0, Date.now() - state.lastActivity)
     : 0;
 
@@ -480,6 +480,9 @@ export function buildVars(state, config, aggregate) {
     status: state.status || 'idle',
     statusVerbose: statusVerbose(state.status, currentToolPretty, idleMs),
     idleMs,
+    idleDuration: idleMs > 0 ? fmtDuration(idleMs) : '',
+    idleMinutes: idleMs > 0 ? Math.floor(idleMs / 60_000) : 0,
+    inIdleGrace: state.inIdleGrace ? 1 : 0,
     statusIcon: config?.statusIcons?.[state.status] || state.status || 'idle',
     project: projectPretty,
     projectPretty,
@@ -898,7 +901,10 @@ export function applyIdle(state, cfg = {}) {
   const now = Date.now();
   const ageMs = now - last;
   const idleMs = (cfg.idleThresholdSec || 60) * 1000;
+  const idleGraceMs = Math.max(0, (cfg.idleGraceSec || 0) * 1000);
   const staleMs = Math.max(60_000, (cfg.staleSessionMin || 5) * 60 * 1000);
+  const staleGraceMs = Math.max(0, (cfg.staleGraceSec || 0) * 1000);
+  const effectiveStaleMs = staleMs + staleGraceMs;
   const notificationMs = (cfg.notificationWindowSec || 8) * 1000;
   // OS-level liveness (set by the daemon from claude-proc.detectClaudeProcess,
   // like liveSessions): true = a Claude Code process definitely exists right
@@ -936,7 +942,7 @@ export function applyIdle(state, cfg = {}) {
   // idle over A's work — isn't fully fixed here (the hook can't see live
   // transcripts); it self-heals on A's next hook. See MEMORY/SECURITY notes.
   if (state.claudeClosed) {
-    const sibling = liveSessions.find((s) => s.cwd && s.cwd !== state.cwd && now - (s.mtime || 0) <= staleMs);
+    const sibling = liveSessions.find((s) => s.cwd && s.cwd !== state.cwd && now - (s.mtime || 0) <= effectiveStaleMs);
     return sibling ? borrowLiveSession(state, [sibling], now) : staleWipe(state);
   }
 
@@ -955,7 +961,7 @@ export function applyIdle(state, cfg = {}) {
   // simply walked away from an open session, which is 'idle', not 'stale'.
   // The current-activity slots are wiped like the idle transition below so a
   // long-dormant card can't keep showing an hours-old tool/file.
-  if (ageMs > staleMs && liveAgeMs > staleMs) {
+  if (ageMs > effectiveStaleMs && liveAgeMs > effectiveStaleMs) {
     if (procAlive) {
       return {
         ...state,
@@ -973,7 +979,7 @@ export function applyIdle(state, cfg = {}) {
   // Local state is stale but a live transcript exists somewhere on disk.
   // Borrow the most-recent live session as our "active" context, since the
   // user clearly IS working — just not in a session whose hooks feed us.
-  if (ageMs > staleMs && liveAgeMs <= staleMs) {
+  if (ageMs > effectiveStaleMs && liveAgeMs <= effectiveStaleMs) {
     return borrowLiveSession(state, liveSessions, now);
   }
 
@@ -987,25 +993,42 @@ export function applyIdle(state, cfg = {}) {
     // staleMs dormancy backstop above still clears it if Claude is truly gone.
     // A confirmed-alive Claude Code process overrides the heuristic entirely —
     // the process being up IS the answer the transcript silence was guessing at.
-    if (liveSessions.length === 0 && !idleWhenOpen && !procAlive) return staleWipe(state);
+    // When staleGraceSec > 0, hold `idle` through the grace window first.
+    if (liveSessions.length === 0 && !idleWhenOpen && !procAlive) {
+      if (staleGraceMs > 0 && ageMs <= idleMs + idleGraceMs + staleGraceMs) {
+        return state;
+      }
+      return staleWipe(state);
+    }
     return state;
   }
   if (ageMs > idleMs) {
+    // Optional grace window after idleThresholdSec before entering idle:
+    // keep the active state + tool context alive while counting down.
+    if (idleGraceMs > 0 && ageMs <= idleMs + idleGraceMs) {
+      return {
+        ...state,
+        inIdleGrace: true,
+        idleGraceRemainingSec: Math.max(1, Math.ceil((idleMs + idleGraceMs - ageMs) / 1000)),
+      };
+    }
     // Hook channel is quiet, but a live transcript was modified recently?
     // Keep "working" instead of dropping to "idle".
     if (liveAgeMs <= idleMs) return state;
     // Hooks quiet AND no live transcripts. By default (idleWhenOpen=false)
-    // treat Claude as gone and go stale now. With idleWhenOpen:true the
-    // session is treated as open-but-paused and drops to idle; the staleMs
-    // backstop above clears it later if Claude actually exited. A confirmed
-    // Claude Code process short-circuits the guess — drop to idle instead.
-    if (liveSessions.length === 0 && !idleWhenOpen && !procAlive) return staleWipe(state);
+    // treat Claude as gone and go stale now, unless staleGraceSec > 0 holds
+    // it in `idle` through short pauses.
+    if (liveSessions.length === 0 && !idleWhenOpen && !procAlive) {
+      if (!(staleGraceMs > 0 && ageMs <= idleMs + idleGraceMs + staleGraceMs)) {
+        return staleWipe(state);
+      }
+    }
     // Going idle — wipe "current activity" indicators so rotation frames
     // gated on filesEdited / currentFile / currentTool stop showing stale
     // active-session data. Keep the session counters (messages/tools/tokens)
     // since those still make sense as "this session so far". The cwd stays
     // so frames can still say "Idle in <project>".
-    return {
+    const next = {
       ...state,
       status: 'idle',
       currentTool: null,
@@ -1014,6 +1037,9 @@ export function applyIdle(state, cfg = {}) {
       filesEdited: [],
       filesRead: [],
     };
+    if (next.inIdleGrace !== undefined) delete next.inIdleGrace;
+    if (next.idleGraceRemainingSec !== undefined) delete next.idleGraceRemainingSec;
+    return next;
   }
   return state;
 }
