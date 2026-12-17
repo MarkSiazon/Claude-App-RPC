@@ -400,7 +400,7 @@ Autostart is an `HKCU\…\Run` entry launched through a windowless `.vbs` shim (
 scheduled task, by design — see [`SECURITY.md`](SECURITY.md)).
 
 Everything else — the scanner, dashboards, cards, the worker client — is
-platform-neutral. CI runs the full suite on Node 18/20/22 and builds the macOS
+platform-neutral. CI runs the full suite on Node 18/20/22/24/26 and builds the macOS
 and Windows binaries every release.
 
 ## versioning
@@ -424,7 +424,7 @@ npm run dashboard         # Electron settings GUI (dev mode)
 npm run build:exe         # SEA single-file binary for the current OS
 ```
 
-Tests are `node --test`, zero deps; CI ([release.yml](.github/workflows/release.yml)) runs the suite (+ the Worker's) across Node 18/20/22 and gates the matrix build and npm publish. Where the project's headed (and what it'll deliberately never do): [`ROADMAP.md`](ROADMAP.md).
+Tests are `node --test`, zero deps; CI ([release.yml](.github/workflows/release.yml)) runs the suite (+ the Worker's) across Node 18/20/22/24/26 and gates the matrix build and npm publish. Where the project's headed (and what it'll deliberately never do): [`ROADMAP.md`](ROADMAP.md).
 
 ## license
 
