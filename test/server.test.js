@@ -139,7 +139,7 @@ test('server: every documented route returns 200 with sane content', async (t) =
 // surface — lets a regression in windowedAggregate shape surface
 // without booting the server.
 test('windowedAggregate trims to range and recomputes roll-ups', async () => {
-  const { windowedAggregate, rangeToDays } = await import('../src/server/api.js');
+  const { windowedAggregate } = await import('../src/server/api.js');
 
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const ago = (n) => {

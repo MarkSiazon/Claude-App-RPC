@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync, existsSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, realpathSync } from 'node:fs';
-import { join, dirname, basename } from 'node:path';
+import { join, basename } from 'node:path';
 import { homedir } from 'node:os';
 import { CLAUDE_PROJECTS, SCAN_CACHE_PATH, AGGREGATE_PATH, DATA_DIR, EVENTS_LOG_PATH } from './paths.js';
 import { languageOf } from './languages.js';
@@ -1252,7 +1252,7 @@ export function scan({ projectsDir, projectsDirs, onProgress, force = false, ext
       cache.files[fp] = summary;
       scanned += 1;
       if (onProgress) onProgress({ scanned, skipped, total: transcripts.length, file: fp });
-    } catch (e) {
+    } catch {
       // skip corrupt file but keep prior cache entry
     }
   }
