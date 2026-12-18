@@ -3,9 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
+import { unlinkSync } from 'node:fs';
 
 // Re-import after mutating env so STATE_PATH points at a temp dir per test
 // suite. State module reads paths at import time, so we spawn a child via

@@ -1,12 +1,10 @@
 import { basename, dirname, extname } from 'node:path';
-import { dayKey, weekKey, DATE_SUFFIX_RE, cleanProjectName } from './scanner.js';
+import { dayKey, weekKey, cleanProjectName } from './scanner.js';
 import { fmtCost, ratesFor } from './pricing.js';
 import { languageOf } from './languages.js';
 import { detectGitBranch, detectGitRepo } from './git.js';
 import { fmtResetTime, fmtResetDay } from './usage.js';
 import { fmtNum, fmtHours, formatNumber, formatDate, resolveLocale } from './fmt.js';
-
-const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 function fmtLinesNet(n, locale = null) {
   if (!n) return locale ? formatNumber(0, locale) : '0';

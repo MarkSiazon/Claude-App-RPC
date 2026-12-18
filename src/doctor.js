@@ -6,12 +6,12 @@
 // run repeatedly. Exit code 0 when everything passes, 1 when any check fails.
 
 import { existsSync, readFileSync, statSync, readdirSync } from 'node:fs';
-import { join, basename } from 'node:path';
+import { join } from 'node:path';
 import {
-  IS_PACKAGED, IS_NPM_INSTALL, IS_INSTALLED,
+  IS_PACKAGED, IS_NPM_INSTALL,
   CONFIG_PATH, CANONICAL_EXE, USER_CONFIG_DIR, HOOK_SCRIPT,
   STATE_PATH, PID_PATH, LOG_PATH,
-  AGGREGATE_PATH, SCAN_CACHE_PATH,
+  AGGREGATE_PATH,
   CLAUDE_HOME, CLAUDE_PROJECTS, CLAUDE_SETTINGS,
 } from './paths.js';
 import { findLiveSessions } from './scanner.js';

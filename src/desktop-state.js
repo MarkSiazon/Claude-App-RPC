@@ -22,7 +22,6 @@ let sessionStartAt = null;
 let wasRunning = false;
 
 // Aggregate accumulator (passed back so daemon can persist to aggregate.json).
-let pendingActiveMs = 0;
 let lastTickAt = null;
 
 // Reset internal state (exported for tests).
@@ -31,7 +30,6 @@ export function resetDesktopState() {
   lastTitleChangeAt = null;
   sessionStartAt = null;
   wasRunning = false;
-  pendingActiveMs = 0;
   lastTickAt = null;
 }
 
