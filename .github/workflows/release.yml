@@ -32,7 +32,7 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
       - name: Install deps
-        run: npm ci || npm install
+        run: npm ci
       - name: Run tests
         run: npm test
       # The Cloudflare Worker is the only public-facing telemetry surface, so
@@ -40,7 +40,7 @@ jobs:
       # lockfile; run them here rather than leaving them unverified in CI.
       - name: Run worker tests
         run: |
-          npm --prefix worker ci || npm --prefix worker install
+          npm --prefix worker ci
           npm --prefix worker test
 
   build:
@@ -77,7 +77,7 @@ jobs:
 
       # Root deps (esbuild, postject for the SEA build).
       - name: Install root deps
-        run: npm ci || npm install
+        run: npm ci
 
       # Build the SEA CLI binary for THIS runner's platform.
       - name: Build CLI binary
@@ -101,7 +101,7 @@ jobs:
       # Dashboard deps + installer build.
       - name: Install dashboard deps
         working-directory: dashboard
-        run: npm ci || npm install
+        run: npm ci
 
       - name: Build installer (mac)
         if: runner.os == 'macOS'
