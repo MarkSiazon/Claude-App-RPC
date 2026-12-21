@@ -32,12 +32,12 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
       - name: Install deps
-        run: npm ci || npm install
+        run: npm ci
       - name: Run tests
         run: npm test
       - name: Run worker tests
         run: |
-          npm --prefix worker ci || npm --prefix worker install
+          npm --prefix worker ci
           npm --prefix worker test
 
   test-windows:
@@ -56,7 +56,7 @@ jobs:
         with:
           node-version: '20'
       - name: Install deps
-        run: npm ci || npm install
+        run: npm ci
       - name: Run tests
         run: npm test
 
@@ -69,7 +69,7 @@ jobs:
         with:
           node-version: '20'
       - name: Install deps
-        run: npm ci || npm install
+        run: npm ci
       - name: Lint
         run: npm run lint
       - name: Typecheck
