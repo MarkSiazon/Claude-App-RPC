@@ -13,6 +13,10 @@ permissions:
   contents: write   # required for the release job to upload assets
   id-token: write   # required for npm provenance attestation
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   test:
     # Single-platform run, but across the full supported Node range (engines
